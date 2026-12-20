@@ -4,11 +4,38 @@ import * as T from './vendor/three.js';
 // into an inverse-depth buffer, so intersections, feet, and roads occlude correctly.
 const clamp = x => Math.min(1, Math.max(0, x));
 const atmospheres=[
-  {fog:[173,199,223],sky:['#476eae','#8bb7e5','#dce9f3']},
-  {fog:[236,172,156],sky:['#464b7a','#db7d77','#ffb67c']},
-  {fog:[48,53,93],sky:['#0d1535','#292651','#7e5478']}
+  {fog:[169,179,210],sky:['#476eae','#8bb7e5','#dce9f3'],sun:[43,33,-55],glass:[.94,.98,1]},
+  {fog:[213,149,147],sky:['#464b7a','#db7d77','#ffb67c'],sun:[-45,24,-47],glass:[1,.8,.68]},
+  {fog:[48,47,83],sky:['#0d1535','#292651','#7e5478'],sun:[-30,44,-45],glass:[.26,.33,.52]}
 ];
-const vertex = () => ({cx:0,cy:0,z:0,x:0,y:0,q:0,u:0,v:0,r:0,g:0,b:0,opacity:1});
+const vertex = () => ({cx:0,cy:0,z:0,x:0,y:0,q:0,u:0,v:0,r:0,g:0,b:0,opacity:1,s:-1,t:0});
+// Approximate exp2 distance fog with a smooth rational curve. This keeps
+// the palm-lined first block dark and the distant street in blue air.
+function mist(d){
+  const t=d*d*.000102;
+  return Math.min(.907,t/(1+t*.68));
+}
+// A sparse tonal curve applied to the cached street layer only. Preserve
+// shadow separation in shop windows and roll the brightest clouds to ivory.
+const grade = [0,1,2].map(hour=>{
+  const ramp=new Uint8ClampedArray(768);
+  for(let i=0;i<256;i++){
+    const x=i/255;
+    const v=i+((hour===2?.14:.43)*255*x*(1-x)*(x*2-1));
+    ramp[i]=v+(hour===2?2:x*8);
+    ramp[i+256]=v+2;
+    ramp[i+512]=v+5-x*8;
+  }
+  return ramp;
+});
+function gradeStreet(data,count,hour) {
+  const curve=grade[hour];
+  for(let i=0;i<count*4;i+=4){
+    data[i]=curve[data[i]];
+    data[i+1]=curve[data[i+1]+256];
+    data[i+2]=curve[data[i+2]+512];
+  }
+}
 const srgb = new Float32Array(4097);
 for(let i=0;i<srgb.length;i++) {
   const x=i/4096;
@@ -64,9 +91,8 @@ function sameView(a,b) {
   for(let i=0;i<16;i++) if(Math.abs(a.elements[i]-b.elements[i])>1e-5)return false;
   return true;
 }
-function castShadows(scene,time) {
+function castShadows(scene,sx,sz) {
   const size=shadowSize,mid=size/2,mask=new Uint8Array(size*size);
-  const sx=[52/39,45/24,30/44][time],sz=[41/39,47/24,45/44][time];
   for(const mesh of scene.children) {
     if(!mesh.isMesh||mesh.userData.webglOnly||!mesh.visible||liveActor(mesh)) continue;
     const tree=mesh.material.isMeshLambertMaterial;
@@ -153,6 +179,20 @@ export class SoftwareRenderer {
     this.studio=[];
     this.coats=new WeakMap();
     this.translucent=[];
+    this.sun=new T.Vector3();
+    this.shadows=new WeakMap();
+    // Read the same street light probe as WebGL. Use half size on the CPU
+    // to keep distant car windows and other glossy details from aliasing.
+    if(typeof Image!=='undefined'){
+      const source=new Image();
+      source.onload=()=>{
+        const c=document.createElement('canvas');
+        c.width=1086;c.height=362;
+        c.getContext('2d').drawImage(source,0,0,c.width,c.height);
+        this.probe=this.pixels(c,true);
+      };
+      source.src=new URL('./art/env.webp',import.meta.url).href;
+    }
   }
   setQuality(quality) {this.quality=budgets[quality]?quality:'high'}
   setPixelRatio(p) { this.ratio=Math.max(.1,p||1) }
@@ -230,9 +270,11 @@ export class SoftwareRenderer {
           for(let col=0;col<cols;col++) {
             const px=(2*(col*step+.5)/w-1)/p[0];
             const x=m[0]*px+m[4]*py-m[8],y=m[1]*px+m[5]*py-m[9],z=m[2]*px+m[6]*py-m[10];
-            const u=Math.abs(.5+Math.atan2(x,-z)/Math.PI);
+            const u=Math.abs((this.overlook?.54:.5)+Math.atan2(x,-z)*(this.overlook?.27:1/Math.PI));
             next[col*2]=(u>1?2-u:u)*(map.w-1);
-            next[col*2+1]=clamp(.853-.769*Math.asin(y/Math.sqrt(1+px*px+py*py)))*(map.h-1);
+            const lat=Math.asin(y/Math.sqrt(1+px*px+py*py));
+            const v=this.overlook?.746-.565*Math.max(lat,-.255)+.109*(1-Math.exp(-5.18*Math.max(0,-.255-lat))):.853-.769*lat;
+            next[col*2+1]=clamp(v)*(map.h-1);
           }
           if(top>=0) for(let y=top;y<Math.min(top+step,h);y++) {
             const t=(y-top)/step;
@@ -262,14 +304,22 @@ export class SoftwareRenderer {
     this.portrait=scene.userData.portrait??!!(misha&&camera.position.distanceToSquared(misha.position)<5.2);
     this.time=scene.userData.timeOfDay??1;
     this.fog=atmospheres[this.time].fog;
+    if(scene.userData.sunVector)this.sun.copy(scene.userData.sunVector);
+    else this.sun.fromArray(atmospheres[this.time].sun);
+    this.sun.normalize();
+    this.sx=-this.sun.x/Math.max(.14,this.sun.y);
+    this.sz=-this.sun.z/Math.max(.14,this.sun.y);
+    this.inStudio=!!scene.userData.studio;
+    this.overlook=!!scene.userData.overlook;
     // Keep an opaque street layer when the camera is stationary. Cars, dogs,
     // pick-ups and translucent shadows still run the depth test every frame.
     const sky=scene.userData.horizonImage;
     const moving=!sameView(this.cachedView,this.vp);
     // Start the low-cost path on the first input frame. A full-size
     // refresh at the start of every pan would block touch handling.
-    const fast=moving&&this.slow&&this.cachedPortrait===this.portrait;
-    let changed=moving||this.refine||this.cachedPortrait!==this.portrait||this.cachedTime!==this.time||this.cachedSky!==sky;
+    const fast=moving&&this.slow&&this.cachedPortrait===this.portrait&&this.cachedScene===scene;
+    let changed=moving||this.refine||this.cachedPortrait!==this.portrait||this.cachedTime!==this.time||
+      this.cachedSky!==sky||this.cachedScene!==scene||this.cachedProbe!==this.probe;
     this.floors.length=this.foliage.length=this.translucent.length=this.moving.length=this.decals.length=0;
     let count=0,poses=0,repaint=false;
     scene.traverseVisible(mesh=>{
@@ -278,8 +328,8 @@ export class SoftwareRenderer {
         const fur=mesh.userData.softwareFur;
         if(fur===undefined) return;
         // The finest hair is subpixel except in close portraits.
-        if(!fur && (fast || this.quality==='light' ||
-           camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld))>4.5)) return;
+        const d2=camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld));
+        if(fur?d2>(fast?100:225):fast||this.quality==='light'||(!this.portrait&&d2>4.5)||d2>10) return;
       }
       const mat=mesh.material;
       if(!mat?.color || !mat.visible || mat.opacity<.01 || !this.frustum.intersectsObject(mesh)) return;
@@ -298,6 +348,12 @@ export class SoftwareRenderer {
       // Cache parked cars in the street layer. Traffic only freezes in the
       // studio. Signal lenses and the ball always use the current transform.
       const vehicle=mesh.name.startsWith('vehicle-');
+      if(vehicle){
+        const d2=camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld));
+        if(d2>110*110) return;
+        if(d2>(fast?52*52:74*74)&&(mesh.name==='vehicle-frontAxle'||mesh.name==='vehicle-rearAxle'||
+          mesh.name==='vehicle-trim'))return;
+      }
       const street=mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||
            mesh.userData.sign||mat.isMeshLambertMaterial);
       if((vehicle&&this.portrait)||((street||vehicle)&&!liveActor(mesh))) {
@@ -309,7 +365,7 @@ export class SoftwareRenderer {
           const d2=camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld));
           // Below the width of a few screen pixels, leave the distant canopy
           // to the skyline until the view settles. Keep close shrubs intact.
-          if(d2>115*115 || (d2>52*52 && mesh.geometry.attributes.position.count<=12))return;
+          if(d2>83*83 || (d2>42*42 && mesh.geometry.attributes.position.count<=12))return;
         }
         const map=mat.map?.image;
         let state=this.staticState.get(mesh);
@@ -329,7 +385,13 @@ export class SoftwareRenderer {
     if(this.portrait)this.studio.length=poses;
     if(changed||this.staticMeshes.length!==count) {
       this.staticMeshes.length=count;
-      if(!this.shade||this.cachedTime!==this.time) this.shade=castShadows(scene,this.time);
+      let light=this.shadows.get(scene);
+      if(!light||light.sx!==this.sx||light.sz!==this.sz) {
+        light={sx:this.sx,sz:this.sz,mask:castShadows(scene,this.sx,this.sz)};
+        this.shadows.set(scene,light);
+      }
+      this.shade=light.mask;
+      this.cachedScene=scene;this.cachedProbe=this.probe;
       const start=performance.now(),w=this.w,h=this.h;
       this.inMotion=fast;
       if(fast) {
@@ -348,6 +410,7 @@ export class SoftwareRenderer {
       for(const mesh of this.foliage) this.draw(mesh);
       for(let i=this.floors.length-1;i>=0;i--) this.draw(this.floors[i]);
       for(const mesh of this.decals) this.draw(mesh);
+      gradeStreet(this.image.data,this.w*this.h,this.time);
       if(fast) {
         // A slow CPU can shade the moving background at a lower density.
         // Reconstruct half-steps with linear filtering. Actors still use the
@@ -399,7 +462,7 @@ export class SoftwareRenderer {
         new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false}));
     }
     const b=this.blob,angle=dog.rotation.y;
-    const sx=[52/39,45/24,30/44][this.time],sz=[41/39,47/24,45/44][this.time];
+    const sx=this.sx,sz=this.sz;
     const curb=Math.min(Math.abs(p.x)-5.5,Math.abs(Math.abs(p.x)-32)-6,Math.abs(Math.abs(p.z)-32)-6);
     const y=.016+.12*clamp(curb*7.08);
     const inShade=this.shade[(shadowSize/2+p.x*units|0)+(shadowSize/2+p.z*units|0)*shadowSize]/255;
@@ -455,7 +518,7 @@ export class SoftwareRenderer {
       this.pixels(mat.emissiveMap.image):null;
     this.emissionGain=mat.emissiveIntensity||0;
     this.cutout=mat.alphaTest;
-    this.flat=!!mesh.userData.floor&&this.write&&this.wrapS&&this.wrapT;
+    this.flat=!!mesh.userData.floor&&this.write&&this.wrapS&&this.wrapT&&mesh.name!=='Maryvale • sandstone';
     // A close ground texture is repeatedly magnified in the lower half of
     // the frame. Precompute its filtered samples once, amortizing the cost
     // across frames instead of doing four texture reads per road pixel.
@@ -474,7 +537,32 @@ export class SoftwareRenderer {
     const fur=mesh.userData.softwareFur!==undefined;
     const coat=fur||brightness>1;
     const glossy=lit && mat.roughness<.4;
-    const eye=this.eye,time=this.time;
+    const eye=this.eye,time=this.time,world=mesh.matrixWorld.elements,light=this.sun;
+    const glass=mesh.name==='vehicle-glass',paint=mesh.name==='vehicle-paint';
+    const vehicle=glass||paint,window=mesh.name==='Maryvale • pane';
+    const cornea=mat.isMeshPhysicalMaterial,lens=cornea&&mat.metalness>.16;
+    const distance=Math.abs(m[15]);
+    const shine=this.probe&&!tex&&((vehicle&&distance<(this.inMotion?17:44))||window||cornea);
+    this.reflection=0;this.cabin=null;
+    if(shine){
+      this.tex=this.probe;
+      this.wrapS=true;this.wrapT=false;
+      this.smooth=!this.inMotion&&distance<12;
+      this.reflection=glass?1:paint?2:window?3:lens?4:5;
+      if(glass&&uv){
+        this.cabin=this.pixels(mat.userData.cabin?.image);
+        const dx=eye[12]-world[12],dz=eye[14]-world[14];
+        const viewZ=dx*world[8]+dz*world[10];
+        this.seatX=.22*(dx*world[0]+dz*world[2])/Math.max(1.3,Math.abs(viewZ));
+        this.seatY=.5*(eye[13]-world[13]-1.13)/Math.max(1.3,Math.abs(viewZ));
+      }
+    }
+    // Sample the city shadow field once per moving actor. A car under a
+    // palm retains blue fill in the shadow, while direct warm light falls off.
+    const shadowIndex=(shadowSize/2+world[12]*units|0)+(shadowSize/2+world[14]*units|0)*shadowSize;
+    const shade=(coat||vehicle)&&!this.inStudio?(this.shade[shadowIndex]||0)/255:0;
+    const skyGain=1-shade*(coat?.36:.73);
+    const foliage=!!mat.alphaTest&&mat.isMeshLambertMaterial;
     while(verts.length<attrs.position.count) verts.push(vertex());
     for(let i=0,j=0;i<attrs.position.count;i++,j+=3) {
       const x=p[j],y=p[j+1],z=p[j+2],a=verts[i];
@@ -497,12 +585,11 @@ export class SoftwareRenderer {
         const wx=nm[0]*nx+nm[3]*ny+nm[6]*nz,wy=nm[1]*nx+nm[4]*ny+nm[7]*nz,wz=nm[2]*nx+nm[5]*ny+nm[8]*nz;
         const inv=1/Math.sqrt(wx*wx+wy*wy+wz*wz||1);
         const sky=wy*inv;
-        const sun=Math.max(0,(-.695*wx+.47*wy-.545*wz)*inv);
+        const sun=Math.max(0,(light.x*wx+light.y*wy+light.z*wz)*inv)*skyGain;
         if(time===0) {
-          const light=Math.max(0,(-.458*wx+.812*wy-.36*wz)*inv);
-          r*=.82+.13*sky+light*.48;
-          g*=.88+.12*sky+light*.39;
-          b*=1+.12*sky+light*.24;
+          r*=.702+.148*sky+sun*.86;
+          g*=.738+.156*sky+sun*.69;
+          b*=.882+.183*sky+sun*.42;
         } else if(time===2) {
           // Cool moonlight on streets and buildings, plus a warm bounce
           // close to the camera, keeping characters legible in the dark.
@@ -511,19 +598,57 @@ export class SoftwareRenderer {
           g*=.4+.12*sky+sun*.29+bounce*.76;
           b*=.7+.17*sky+sun*.17+bounce*.46;
         } else {
-          r*=.79+.16*sky+sun*.77;
-          g*=.76+.15*sky+sun*.48;
-          b*=.86+.15*sky+sun*.19;
+          r*=.668+.16*sky+sun*.96;
+          g*=.688+.15*sky+sun*.61;
+          b*=.821+.15*sky+sun*.25;
+        }
+        if(foliage){
+          const soft=.81+.19*sky;
+          r*=soft;g*=soft*.87;b*=soft*.78;
         }
         if(coat||glossy) {
           const rim=1-Math.abs((wx*eye[8]+wy*eye[9]+wz*eye[10])*inv);
           const glow=rim*rim*(.28+sun);
           if(coat) {
-            const light=glow*(fur?1.38:.48);
-            r+=128*light+7;g+=87*light+4;b+=(time===0?63:36)*light+1;
+            // Secondary warm rim and pavement bounce: the cream chest keeps
+            // texture in shadow, while backlit ear tips catch the low sun.
+            const edgeLight=clamp((wx*.67+wy*.34-wz*.71)*inv);
+            const fill=(.87+.28*sky+.59*edgeLight);
+            const strand=(glow+rim*rim*(.15+.52*edgeLight))*rim*(fur?2.85:.94);
+            r+=170*strand+19*fill;g+=110*strand+11*fill;b+=(time===0?69:37)*strand+4*fill;
+            if(fur)a.opacity*=mesh.userData.softwareFur?.69:.96;
+          } else if(shine){
+            // Reflect the incident view vector in the world normal. Interpolate
+            // azimuth and elevation over the curved pane instead of projecting
+            // a static image onto it. UV seams are unwrapped per triangle.
+            const dx=world[0]*x+world[4]*y+world[8]*z+world[12]-eye[12];
+            const dy=world[1]*x+world[5]*y+world[9]*z+world[13]-eye[13];
+            const dz=world[2]*x+world[6]*y+world[10]*z+world[14]-eye[14];
+            const d=1/Math.sqrt(dx*dx+dy*dy+dz*dz||1);
+            const dot=(dx*wx+dy*wy+dz*wz)*inv;
+            const s=2*dot*inv;
+            const ry=(dy-wy*s)*d;
+            const edge=1-clamp(Math.abs(dot)*d);
+            const windscreen=glass&&uv&&uv[i*2]>=0;
+            // Polar azimuth is undefined when looking straight up. Extend
+            // the normal's forward axis into this cap for windshield UVs.
+            const pole=windscreen?clamp((ry-.62)*2.68)/d:0;
+            a.u=.5+Math.atan2(dx-wx*s-pole*world[8],wz*s-dz+pole*world[10])*.15915494;
+            a.v=clamp(.554-ry*(glass?.36:.465));
+            if(glass){
+              a.s=uv?uv[i*2]:-1;a.t=uv?uv[i*2+1]:0;
+              a.opacity=.119+edge*.227;
+              r*=.37;g*=.42;b*=.49;
+            }else if(paint){
+              const ao=.58+.34*clamp(y*1.04)+.076*sky;
+              r*=ao;g*=ao;b*=ao;
+              a.opacity=.096+.318*edge*edge;
+            }else if(window){
+              a.opacity=.72;
+            }else a.opacity=(lens?.20:.105)+clamp(ry)*.111+edge*.081;
           } else {
             // Clearcoat and eyes reflect a cool sky above the warm horizon.
-            const sheen=rim*rim*rim*63+clamp(sky)*clamp(sky)*18;
+            const sheen=rim*rim*rim*43+clamp(sky)*clamp(sky)*21;
             r+=sheen;g+=sheen*.98;b+=sheen*1.14;
           }
         }
@@ -550,6 +675,7 @@ export class SoftwareRenderer {
         const v=this.cut[cuts++],t=(near-a.z)/(b.z-a.z);
         v.cx=a.cx+(b.cx-a.cx)*t;v.cy=a.cy+(b.cy-a.cy)*t;v.z=near;
         v.u=a.u+(b.u-a.u)*t;v.v=a.v+(b.v-a.v)*t;
+        v.s=a.s+(b.s-a.s)*t;v.t=a.t+(b.t-a.t)*t;
         v.r=a.r+(b.r-a.r)*t;v.g=a.g+(b.g-a.g)*t;v.b=a.b+(b.b-a.b)*t;
         v.opacity=a.opacity+(b.opacity-a.opacity)*t;
         project(v,this.w,this.h);out[count++]=v;
@@ -567,7 +693,7 @@ export class SoftwareRenderer {
     const pix=this.image.data,depth=this.depth,haze=this.fog;
     // A level camera has constant depth across each horizontal strip of
     // asphalt. Share its perspective divide and fog across the whole run.
-    const d=1/q,fog=Math.max(0,Math.min(.91,(d-10)*.007)),gain=(1-fog)/255;
+    const d=1/q,fog=mist(d),gain=(1-fog)/255;
     const rr=r*gain,gg=g*gain,bb=blue*gain,fr=haze[0]*fog,fg=haze[1]*fog,fb=haze[2]*fog;
     const stepU=ux*d,stepV=vx*d;
     const samples=tex.close||tex;
@@ -609,7 +735,7 @@ export class SoftwareRenderer {
         blue+=emission.data[e+2]*gain*.54;
       }
       if(d>10) {
-        const f=Math.min(.91,(d-10)*.007);
+        const f=mist(d);
         red+=(haze[0]-red)*f;green+=(haze[1]-green)*f;blue+=(haze[2]-blue)*f;
       }
       pix[k]=red;pix[k+1]=green;pix[k+2]=blue;depth[i]=q;
@@ -636,15 +762,22 @@ export class SoftwareRenderer {
     const emission=this.emission;
     // UV footprint in pixels falls with the cube of reciprocal depth. One
     // mip level per scanline is enough for the boulevard's horizontal planes.
+    const probe=this.reflection;
+    const bu=probe?b.u-Math.round(b.u-a.u):b.u,cu=probe?c.u-Math.round(c.u-a.u):c.u;
     const footprint=map && map.levels.length>1 ? map.w*map.h*a.q*b.q*c.q*
-      Math.abs(((b.u-a.u)*(c.v-a.v)-(c.u-a.u)*(b.v-a.v))/area) : 0;
+      Math.abs(((bu-a.u)*(c.v-a.v)-(cu-a.u)*(b.v-a.v))/area) : 0;
     const u=a.u*a.q,v=a.v*a.q;
-    const ux=bx*(b.u*b.q-u)+cx*(c.u*c.q-u),uy=by*(b.u*b.q-u)+cy*(c.u*c.q-u);
+    const ux=bx*(bu*b.q-u)+cx*(cu*c.q-u),uy=by*(bu*b.q-u)+cy*(cu*c.q-u);
     const vx=bx*(b.v*b.q-v)+cx*(c.v*c.q-v),vy=by*(b.v*b.q-v)+cy*(c.v*c.q-v);
     const rx=bx*(b.r-a.r)+cx*(c.r-a.r),ry=by*(b.r-a.r)+cy*(c.r-a.r);
     const gx=bx*(b.g-a.g)+cx*(c.g-a.g),gy=by*(b.g-a.g)+cy*(c.g-a.g);
     const zx=bx*(b.b-a.b)+cx*(c.b-a.b),zy=by*(b.b-a.b)+cy*(c.b-a.b);
     const ax=bx*(b.opacity-a.opacity)+cx*(c.opacity-a.opacity),ay=by*(b.opacity-a.opacity)+cy*(c.opacity-a.opacity);
+    const interior=probe===1&&a.s>=0&&this.cabin;
+    const S=a.s*a.q,V=a.t*a.q;
+    const sx=interior?bx*(b.s*b.q-S)+cx*(c.s*c.q-S):0, sy=interior?by*(b.s*b.q-S)+cy*(c.s*c.q-S):0;
+    const sx2=interior?bx*(b.t*b.q-V)+cx*(c.t*c.q-V):0, sy2=interior?by*(b.t*b.q-V)+cy*(c.t*c.q-V):0;
+    const tint=atmospheres[this.time].glass;
     for(let y=y0;y<y1;y++) {
       const dy=y+.5-a.y,edge=a.x+dy*ac;
       const other=y+.5<b.y ? a.x+dy*ab : b.x+(y+.5-b.y)*bc;
@@ -675,7 +808,23 @@ export class SoftwareRenderer {
         if(tex) {
           const s=(rowU+ux*dx)*d,t=(rowV+vx*dx)*d;
           const tx=this.wrapS?s-Math.floor(s):clamp(s),ty=this.wrapT?t-Math.floor(t):clamp(t);
-          if(this.smooth) {
+          if(probe){
+            const rgb=this.smooth?bilinear(tex,tx,ty):tex.rgba[(tx*(tex.w-1)+.5|0)+(ty*(tex.h-1)+.5|0)*tex.w];
+            let weight=opacity+ax*dx;
+            alpha=this.opacity;
+            if(interior){
+              const s=(S+sy*dy+sx*dx)*d,t=(V+sy2*dy+sx2*dx)*d;
+              const rim=clamp(Math.min(s*1.72,(1-s)*1.72,t,1-t)*19-.12);
+              const seat=bilinear(interior,clamp(s-this.seatX),clamp(1-t+this.seatY));
+              red+=(seat&255)*.54*tint[0]*rim;
+              green+=((seat>>>8)&255)*.57*tint[1]*rim;
+              bl+=((seat>>>16)&255)*.65*tint[2]*rim;
+              weight*=.32+rim*(.25+.41*t);
+            }
+            red+=(rgb&255)*weight*tint[0]*(probe===1?.71:1);
+            green+=((rgb>>>8)&255)*weight*tint[1]*(probe===1?.89:1);
+            bl+=((rgb>>>16)&255)*weight*tint[2];
+          } else if(this.smooth) {
             const rgb=bilinear(tex,tx,ty);
             alpha*=(rgb>>>24)/255;
             if(alpha<=.005 || alpha<this.cutout)continue;
@@ -694,7 +843,7 @@ export class SoftwareRenderer {
           }
         }
         if(d>10) {
-          const fog=Math.min(.91,(d-10)*.007);
+          const fog=mist(d);
           red+=(haze[0]-red)*fog;green+=(haze[1]-green)*fog;bl+=(haze[2]-bl)*fog;
         }
         const k=4*i;

@@ -1,6 +1,6 @@
-import {makeLens} from './lens.js?v=0.5.0';
+import {makeLens} from './lens.js?v=0.6.0';
 import * as T from './vendor/three.js';
-import {SoftwareRenderer} from './software-renderer.js?v=0.5.0';
+import {SoftwareRenderer} from './software-renderer.js?v=0.6.0';
 
 // Try hardware rendering without samples before giving up on WebGL altogether.
 // Some mobile GPUs refuse an antialiased drawing buffer at Retina resolution.

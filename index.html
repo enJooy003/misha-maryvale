@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#182831"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="description" content="История чихуахуа Миши. Исследуй Maryvale, найди друзей и свой первый дом."><title>CHIHUAHUA GANG · История Миши</title><link rel="preload" as="image" href="art/cover.webp"><link rel="preload" as="image" href="art/horizon.webp"><link rel="preload" as="image" href="art/coat.webp"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.5.0"></head><body>
+<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#182831"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="description" content="История чихуахуа Миши. Исследуй Maryvale, найди друзей и свой первый дом."><title>CHIHUAHUA GANG · История Миши</title><link rel="preload" as="image" href="art/cover.webp"><link rel="preload" as="image" href="art/daylight.webp"><link rel="preload" as="image" href="art/coat.webp"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.6.0"></head><body>
 
 <canvas id="world" aria-label="Трёхмерный город Мэривейл"></canvas>
 <div class="vignette"></div>
@@ -11,7 +11,7 @@
 </section>
 <div id="hud" hidden>
   <aside class="quest">
-    <h2><i id="chapter">01</i><span id="quest-title"></span></h2>
+    <h2><i id="chapter">1.</i><span id="quest-title"></span></h2>
     <p id="quest-text"></p>
     <div class="quest-bottom"><span id="quest-progress"></span><span class="track"><span id="progress"></span></span></div>
   </aside>
@@ -29,10 +29,10 @@
   <div id="toast" role="status" aria-live="polite"></div><div id="race-timer" hidden></div>
   <div id="touch-controls">
     <div id="joystick" role="group" aria-label="Управление движением"><div id="stick"></div></div>
-    <div class="actions">
-      <button id="run" class="round" aria-label="Бежать быстрее"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5m8-10 5 5-5 5" stroke-width="3"/></svg><span>Бег</span><small>Shift</small></button>
-      <button id="jump" class="round" aria-label="Прыгнуть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 11 7-7 7 7M12 5v12M6 21h12" stroke-width="2.5"/></svg><span>Прыжок</span><small>Space</small></button>
-      <button id="bark" class="round" aria-label="Лаять"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5l8 3v3h4q0 6-5 6H6l-3 4M7 11h.2M16 7l2-4m0 7 4-2m-4 6 4 2" stroke-width="2.2"/></svg><span>Гав!</span><small>E</small></button>
+    <div class="actions" role="group" aria-label="Действия">
+      <button id="run" class="round" aria-label="Бежать быстрее"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5m8-10 5 5-5 5"/></svg><span>Бег</span><small>Shift</small></button>
+      <button id="jump" class="round" aria-label="Прыгнуть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7M12 6v10M7 20h10"/></svg><span>Прыжок</span><small>Space</small></button>
+      <button id="bark" class="round" aria-label="Лаять"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6 3.5 2.5 2.5H16c0 3.8-2.5 5.5-5.8 5.5H7L5 20M8 12h.2M15 7l1.5-3m2 6 3-1.5M19 14l2.5 1"/></svg><span>Гав!</span><small>E</small></button>
     </div>
   </div>
   <button id="interact" class="primary" hidden>Поговорить</button>
@@ -45,7 +45,12 @@
   </div>
   <button id="outfit" aria-label="Примерить очки и цепочку"><svg viewBox="0 0 32 18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5Q8 2 14 5C14 17 2 17 2 5ZM18 5Q24 2 30 5C30 17 18 17 18 5ZM14 6Q16 4 18 6"/></svg><span>Стиль</span></button>
 </div>
+<div id="settings-view" class="times" role="group" aria-label="Сцена для фото" hidden>
+  <button id="view0">Улица</button>
+  <button id="view1">Начало</button>
+  <button id="view2">Легенда</button>
+</div>
 <button id="exit-photo" hidden aria-label="Вернуться к игре"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
 <dialog id="dialog"><div class="modal-head"><span class="eyebrow" id="modal-eyebrow">MARYVALE</span><button id="close-modal" aria-label="Закрыть">✕</button></div><h2 id="modal-title">Пауза</h2><div id="modal-content"></div><div id="modal-actions"></div></dialog>
 <div id="fatal" hidden><h2>Не удалось открыть 3D-город</h2><p id="fatal-text">Открой игру в Safari и обнови страницу.</p><button onclick="location.reload()">Попробовать снова</button></div>
-<script type="module" src="game.js?v=0.5.0"></script><script>window.addEventListener('error',function(e){if(e.message&&document.querySelector('#start').disabled){document.querySelector('#fatal').hidden=false;document.querySelector('#fatal-text').textContent='Не удалось загрузить игру. Обнови страницу или открой ссылку в Safari.'}});</script></body></html>
+<script type="module" src="game.js?v=0.6.0"></script><script>window.addEventListener('error',function(e){if(e.message&&document.querySelector('#start').disabled){document.querySelector('#fatal').hidden=false;document.querySelector('#fatal-text').textContent='Не удалось загрузить игру. Обнови страницу или открой ссылку в Safari.'}});</script></body></html>

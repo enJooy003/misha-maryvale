@@ -1,9 +1,9 @@
 import * as T from './vendor/three.js';
-import {dog} from './character.js?v=0.5.0';
-import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.5.0';
-import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.5.0';
-import {addLandscape} from './landscape.js?v=0.5.0';
-import {car,headlightFill} from './vehicles.js?v=0.5.0';
+import {dog} from './character.js?v=0.6.0';
+import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.6.0';
+import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.6.0';
+import {addLandscape} from './landscape.js?v=0.6.0';
+import {car,headlightFill} from './vehicles.js?v=0.6.0';
 export {T,dog};
 const mats=new Map();
 const mat=color=>{if(!mats.has(color))mats.set(color,new T.MeshStandardMaterial({color,roughness:.82}));return mats.get(color)};
@@ -49,8 +49,8 @@ function streetscape(scene,s,boxes,software){
     plants.push([x,z,h,groundHeight(x,z)]);
   }
   for(const row of [
-    [-7.5,23,10.5,0],[-6.3,14,10.6,1],[-7.8,6.9,7.3,0],[-6.9,-4,13.8,0],[-7.5,-11.8,9.1,1],[-6.75,-19,11.5,0],
-    [12.35,21.6,11.8,0],[6.85,15.4,9.3,1],[8.1,5,13.2,0],[6.4,-5.7,7.2,1],[7.35,-15,12.1,0],[6.8,-23,10.4,0],
+    [-7.5,23,9.6,0],[-6.3,14,9.65,1],[-7.8,6.9,8.95,0],[-6.9,-4,16.65,0],[-7.5,-11.8,9.1,1],[-6.75,-19,11.5,0],
+    [12.35,21.6,11.8,0],[6.85,15.4,7.35,1],[8.1,5,14.4,0],[6.4,-5.7,7.8,1],[7.35,-15,12.1,0],[6.8,-23,10.4,0],
     [-7.7,42.4,10.7,1],[9.6,43.56,9.7,0],
   ])palm(...row);
   for(const sign of [-1,1]){

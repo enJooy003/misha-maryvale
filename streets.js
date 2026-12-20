@@ -1,5 +1,5 @@
 import * as T from './vendor/three.js';
-import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.5.0';
+import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.6.0';
 
 // Each surface family is issued in one draw. UVs are dimensioned in metres so
 // adjacent buildings, sidewalks and strips of asphalt keep the same texel scale.
@@ -75,11 +75,73 @@ export function groundHeight(x,z) {
   const clearance=Math.min(Math.abs(x)-5.5,Math.abs(Math.abs(x)-32)-6,Math.abs(Math.abs(z)-32)-6);
   return Math.max(0,Math.min(.12,clearance*.85));
 }
+// The sign, curb and shop patina must not consume the placement generator,
+// which is shared by the physics colliders on both rendering paths.
+function weather(seed){
+  return ()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+}
+function curbDetail(s,half,side,a,b,rnd){
+  const inner=side*half,x=side*(half-.016);
+  // Individual concrete pours and small chips in the outer lip.
+  let start=a;
+  while(start<b){
+    const end=Math.min(b,start+1.9+rnd()*.8),span=end-start,mid=(end+start)*.5;
+    const dx=.012+rnd()*.021,h=.117+rnd()*.008;
+    const f=side>0?start:end,t=side>0?end:start;
+    s.quad('sidewalk',[inner-side*dx,.008,f],[inner-side*dx,.008,t],
+      [inner,h,t],[inner,h,f],['#bcad97','#b4a08c','#d7cbba','#c8b7a3'][Math.floor(rnd()*4)],
+      span/2.5,h/2.5,rnd(),rnd(),.46);
+    s.flat(inner+side*.11,.128,start+.006,.246,.013,'#675c54');
+    if(rnd()<.31){
+      const zz=start+span*.57;
+      s.flat(x,.129,zz,.054,.083,'#8a7662','sidewalk',1.8);
+      s.flat(x+side*.108,.131,zz+.037,.16,.017,'#9b8e7c');
+    }
+    start=end;
+  }
+  // Dry Bermuda grass rooting in the seam between the lip and the gutter.
+  for(let i=0;i<2;i++){
+    const z=(i===0?a+3:b-3)+(rnd()-.5)*2.1;
+    s.flat(x,.018,z,.61,1.27,'#c4b8ac','shade');
+    for(let k=0;k<37;k++){
+      const dz=(rnd()-.5)*.8,xx=x-side*rnd()*.091,zz=z+dz;
+      const h=.053+Math.pow(rnd(),2)*.24*(1-.98*Math.abs(dz)),lean=(rnd()-.5)*h*1.41;
+      const ext=xx-side*rnd()*h*.9;
+      const col=['#847130','#d0a65e','#a59746','#716731','#adab57'][k%5];
+      s.quad('stems',[xx-.011,.01,zz-.009],[xx+.011,.01,zz+.009],
+        [ext,h,zz+lean],[xx*.56+ext*.44-.009,h*.63,zz+lean*.34],col,1,1,0,0,.32);
+    }
+  }
+}
+function climbingVine(s,beam){
+  const rnd=weather(949);
+  function shoot(x,y,dx,dy,n,depth){
+    for(let i=0;i<n;i++){
+      const u=x+dx+(rnd()-.5)*.07,v=y+dy+(rnd()-.5)*.04;
+      const z=.27+.08*Math.sin(i*.6);
+      s.quad('stems',[x-.016,y-.012,z],[x+.016,y+.012,z],[u+.015,v+.012,z],[u-.015,v-.012,z],'#594926');
+      for(let j=0;j<4;j++){
+        const a=rnd()*6.28,r=.068+rnd()*.103,sx=Math.cos(a)*r,sy=Math.sin(a)*r;
+        const tint=['#52602b','#817c2d','#535424','#a59f4f','#777839'][Math.floor(rnd()*5)];
+        s.quad('stems',[x,y,z],[x+sx*.48-sy*.39,y+sy*.48+sx*.39,z+.048],
+          [x+sx,y+sy,z+rnd()*.166],[x+sx*.57+sy*.42,y+sy*.57-sx*.42,z+.033],tint,1,1,0,0,.43);
+      }
+      if(depth&&rnd()<.35)shoot(x,y,(rnd()-.5)*.17,rnd()*.12-0.053,5,0);
+      x=u;y=v;
+    }
+  }
+  shoot(-1.72,beam,-.085,.009,22,1);
+  shoot(-3.31,beam,.001,.067,13,1);
+  shoot(-3.58,beam,.028,.05,12,1);
+  shoot(3.43,beam,-.09,.011,11,1);
+  shoot(3.55,beam,-.019,.051,14,1);
+}
 export function avenues(s) {
+  const rnd=weather(884);
   s.set(0,0);
   // Extend the asphalt past both the fog and the outermost traffic spawn.
-  s.flat(0,0,0,480,480,'#e1dddb','road',2.82);
-  for(const [x,z,r,a] of [[-.85,38.94,4.35,.17],[2.65,33.12,3.8,1.24],[-3.29,28.6,4.31,1.65],
+  s.flat(0,0,0,480,480,'#e7e4dc','road',3.35);
+  for(const [x,z,r,a] of [[-.85,40.5,4.35,.17],[2.65,33.12,3.8,1.24],[-3.29,28.6,4.31,1.65],
     [1.71,12.41,3.5,.51],[-2.8,-7.2,3.2,1.25],[.92,-32.62,5.01,.22],[-32,-17.29,5.42,3.27],
     [32,8.52,4.6,1.1],[12.08,33.1,3.9,.45],[-20.86,32.62,4.64,1.76],[-16.7,-32.55,3.6,.89]]){
     s.set(x,z,a);s.flat(0,.002,0,r,r*.79,'#ffffff','repair');
@@ -112,6 +174,7 @@ export function avenues(s) {
       for(const side of [-1,1]){
         s.flat(side*(half-.19),.004,mid,.36,range,edge,'sidewalk',3.2);
         s.flat(side*(half-.4),.007,mid,.048,range,'#2d2928');
+        if(!s.software)curbDetail(s,half,side,a,b,rnd);
         for(const lane of [.91,2.52]){
           const dx=side*lane,depth=range+.3;
           s.quad('wear',[dx-.33,.003,mid+depth/2],[dx+.33,.003,mid+depth/2],
@@ -145,22 +208,39 @@ export function avenues(s) {
       }
     }
   }
+  // Faded lane guide where traffic enters the boulevard.
+  s.set(-1.64,36.76,-.28);
+  s.flat(0,.008,0,.13,2.38,'#daa337','paint',3.3);
+  s.flat(0,.008,-3.38,.13,2.38,'#daa337','paint',3.3);
   s.set(0,0);
 }
 export function welcome(s,boxes) {
+  // Retain the grounded supports and collision envelopes when replacing the
+  // upper span. The print angles towards the traffic entering from the south.
   s.set(8.3,22.7,-.23);
-  const wood='#4d4136',steel='#3e4547',rw=8.5,rh=3.82,base=5.1;
+  const steel='#3b3939',rw=7.4,rh=3.68,base=8.31,beam=base-rh*.5-.14;
   for(const x of [-2.58,2.58]) {
     const z=-.265;
-    s.box(x,base/2,z,.23,base,.26,wood);s.box(x,.25,z,.58,.35,.58,'#aa9782');
-    s.box(x,1.24,z,.26,1.74,.32,'#393c3d');s.flat(x,.139,z,1.7,1.2,'#ffffff','shade');
-    s.obstacle(boxes,'billboard',x,z,.58,.58,.075,base);
+    s.box(x,beam/2,z,.33,beam,.32,'#463635','metal',0,.52);
+    s.box(x,.25,z,.58,.35,.58,'#aa9782','wall',1,.4);
+    s.box(x,1.24,z,.395,1.74,.35,'#393636');s.flat(x,.139,z,1.7,1.2,'#ffffff','shade');
+    for(const y of [.5,2.1,beam-.28])s.box(x,y,z,.42,.09,.38,'#272326','metal');
+    s.box(x,beam-.044,z,.44,.19,1.38,steel,'metal');
+    s.obstacle(boxes,'billboard',x,z,.58,.58,.075,beam);
   }
-  s.box(0,base,0,rw+.12,rh+.12,.21,steel);
-  s.sign(0,base,.115,rw,rh,welcomeArt());
-  for(const y of [base-rh*.5,base+rh*.5])s.box(0,y,-.17,rw+.4,.12,.19,'#393638');
-  for(const x of [-3.4,-1.7,0,1.7,3.4])s.box(x,base,-.19,.08,rh+.21,.13,steel);
-  for(const x of [-2.51,0,2.51]){s.box(x,base+rh*.5+.15,.25,.055,.064,.7,steel);s.box(x,base+rh*.5+.12,.52,.49,.11,.31,steel);s.box(x,base+rh*.5+.065,.52,.43,.01,.22,'#f2cd9b','lit')}
+  s.set(7.45,22.7,-.08);
+  if(!s.software)climbingVine(s,beam);
+  s.box(0,base,0,rw+.068,rh+.06,.167,steel,'metal');
+  s.mats.billboard=s.sign(0,base,.094,rw,rh,welcomeArt()).material;
+  s.box(0,beam,-.14,rw+.33,.185,.62,'#312c29','metal');
+  for(const y of [base-rh*.5,base+rh*.5-.04])s.box(0,y,-.17,rw+.2,.087,.19,'#393638');
+  for(const x of [-3.4,-1.7,0,1.7,3.4])s.box(x,base,-.19,.08,rh+.06,.13,steel);
+  for(const x of [-2.51,0,2.51]){
+    s.box(x,beam,.43,.045,.055,1.04,steel);
+    s.box(x,beam+.051,.81,.39,.09,.26,steel);
+    s.box(x,beam+.109,.81,.32,.034,.18,'#ffdea6','lit');
+    s.face(x,beam+.158,.82,.96,.41,'#ffe0ae','glow');
+  }
   s.set(0,0);
 }
 const themes=[
@@ -291,7 +371,20 @@ export function storefront(s,entry,id,boxes){
         if(side===0&&j===Math.floor((count-1)/2)){
           const sw=Math.min(bay*.79,5.43),sh=sw*.158,depth=(variant===3?.67:variant===1?.96:1.04);
           s.box(cx,mid+.16,front+depth+.05,sw+.13,sh+.101,.145,'#443634','metal');
-          s.sign(cx,mid+.16,front+depth+.135,sw,sh,signArt(name,bg,fg,id%3));
+          s.sign(cx,mid+.16,front+depth+.135,sw,sh,signArt(name,bg,fg,'store'));
+          if(!s.software){
+            // Pair of enamel shades on a stepped brass arm; the lit underside
+            // and diffuse pools remain attached when viewed from the side.
+            const y=mid+.19+sh*.5;
+            for(const sign of [-1,1]){
+              const u=cx+sign*sw*.286;
+              s.box(u,y+.143,front+depth+.203,.046,.054,.91,'#393130','metal');
+              s.box(u,y+.063,front+depth+.562,.086,.157,.081,'#856344','metal');
+              s.pole(u,y-.056,front+depth+.562,.165,.096,bg,.061);
+              s.box(u,y-.069,front+depth+.562,.156,.016,.155,'#ffe9b5','lit');
+              s.face(u,y-.079,front+depth+.573,1.11,.67,'#ffb566','glow');
+            }
+          }
         }
         s.flat(cx,.148,front+1.24,5.4,2.4,'#ffb968','glow');
         if(j>0)s.box(cx-bay/2,h*.5+.1,front+.041,.132,h,.16,trim,'wall',1.42,.63);

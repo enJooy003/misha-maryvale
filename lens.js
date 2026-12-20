@@ -120,15 +120,18 @@ export function makeLens(renderer){
         float brightness=luma(rgb);
         float evening=step(.5,hour),night=step(1.5,hour);
         // A gentle contrast curve, cooler shadows and warm highlight roll-off.
-        rgb+=.17*rgb*(1.-rgb)*(2.*rgb-1.);
-        rgb=mix(vec3(luma(rgb)),rgb,1.02-.07*evening);
-        rgb+=vec3(.007,.009,.021)*(1.-smoothstep(.045,.44,brightness));
-        rgb+=vec3(.027,.011,-.008)*smoothstep(.40,.98,brightness);
+        rgb+=(.29+.035*portrait)*rgb*(1.-rgb)*(2.*rgb-1.);
+        rgb=mix(vec3(luma(rgb)),rgb,.956-.054*evening);
+        rgb+=vec3(.017,.017,.031)*(1.-smoothstep(.045,.44,brightness));
+        rgb+=vec3(.032,.016,-.009)*smoothstep(.40,.98,brightness);
         vec2 diff=(coord-sun.xy)*vec2(pixel.y/pixel.x,1.);
         float d2=dot(diff,diff);
         float haze=(.034+.093*evening)*(1.-night)*sun.z;
         rgb+=haze*vec3(1.,.605,.31)*(.19/(.19+d2)+.028/(.028+d2));
         if(brightness>.55)rgb+=vec3(.043,.029,.012)*smoothstep(.56,.93,brightness);
+        // Very fine, stationary luminance grain breaks up 8-bit sky banding.
+        float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+        rgb+=grain*(.018+.013*brightness)*(1.-.52*raw.a);
         gl_FragColor=vec4(clamp(rgb,0.,1.),1.);
       }
     `
@@ -152,7 +155,7 @@ export function makeLens(renderer){
       if(!texture){renderer.render(scene,eye);return;}
       const portrait=!!scene.userData.portrait;
       focus.value=eye.userData.subjectDistance||3.7;
-      uniforms.radius.value=Math.min(13,texture.image.height*(portrait?.0062:.00135));
+      uniforms.radius.value=Math.min(16,texture.image.height*(portrait?(scene.userData.studio?.0048:.0072):.00165));
       uniforms.portrait.value=portrait?1:0;
       uniforms.hour.value=scene.userData.timeOfDay||0;
       const direction=scene.userData.sunVector;

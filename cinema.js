@@ -1,6 +1,6 @@
 import * as T from './vendor/three.js';
 
-function contact(scene,groundHeight) {
+export function contact(scene,groundHeight) {
   const c=document.createElement('canvas'); c.width=c.height=128;
   const ctx=c.getContext('2d'), g=ctx.createRadialGradient(64,64,0,64,64,64);
   for(const [x,a] of [[0,.94],[.30,.84],[.58,.44],[.8,.12],[1,0]]) g.addColorStop(x,'rgba(14,7,10,'+a+')');
@@ -39,7 +39,7 @@ function contact(scene,groundHeight) {
 
 
 const palettes=[
-  {sky:'#abc8ff',ground:'#dba989',sun:'#ffe2b7',edge:'#ffd59b',fog:'#b4bedb',haze:.0086,light:1.41,key:5.48,rim:1.17,reflections:.94,dir:[-52,39,-41]},
+  {sky:'#b9cbff',ground:'#e6bca2',sun:'#ffe2bf',edge:'#ffd28d',fog:'#b6c1df',haze:.0102,light:1.39,key:6.25,rim:1.24,reflections:.96,dir:[43,33,-55]},
   {sky:'#b3c4f9',ground:'#be8981',sun:'#ffb36b',edge:'#ffac61',fog:'#e0a09c',haze:.0098,light:1.24,key:5.26,rim:1.5,reflections:.8,dir:[-45,24,-47]},
   {sky:'#a9c5ff',ground:'#bc8daa',sun:'#91b8ff',edge:'#ff8750',fog:'#372951',haze:.0118,light:1.13,key:1.52,rim:1.72,reflections:.49,dir:[-30,44,-45]}
 ];
@@ -87,13 +87,17 @@ function skyLight(image,index) {
   return c;
 }
 
-function skyline(scene,software) {
-  const source=new Image(),street=new Image(),skies=[];
+export function skyline(scene,software,overlook=false) {
+  const source=new Image(),street=new Image(),summer=new Image(),skies=[];
   let dome,reflections;
   function refresh(){
-    if(!source.naturalWidth)return;
+    if(!source.naturalWidth&&!(scene.userData.timeOfDay===0&&skies[0]))return;
     const time=scene.userData.timeOfDay;
-    const image=skies[time]??=skyLight(source,time);
+    let image=skies[time];
+    if(!image){
+      image=skyLight(source,time);
+      skies[time]=image;
+    }
     scene.userData.horizonImage=image;
     if(software)return;
     if(!dome){
@@ -115,6 +119,12 @@ function skyline(scene,software) {
           vec3 d=normalize(skyDir);
           float longitude=atan(d.x,-d.z)*0.3183098862;
           vec2 uv=vec2(abs(1.-abs(.5-longitude)),0.147+asin(d.y)*.769);
+          ${overlook?`
+          float lat=asin(d.y);
+          float ground=max(0.,-.255-lat);
+          uv.x=abs(.54+atan(d.x,-d.z)*.27);
+          uv.y=.254+.565*max(lat,-.255)-.109*(1.-exp(-5.18*ground));
+          `:''}
           vec3 color=texture2D(horizon,uv).rgb;
           gl_FragColor=vec4(color,1.);
           #include <colorspace_fragment>
@@ -145,10 +155,33 @@ function skyline(scene,software) {
     env.colorSpace=T.SRGBColorSpace;scene.environment=env;
     if(reflections)reflections.dispose();reflections=env;
   }
-  if(!software){
+  if(!software&&!overlook){
     street.onload=refresh;
     street.src=new URL('./art/env.webp',import.meta.url).href;
   }
+  summer.onload=()=>{
+    // Fit the daylight towers to the same angular height and skyline as dusk.
+    // The top strip is stretched up to the zenith, never across the buildings.
+    const c=document.createElement('canvas'),w=c.width=2048,h=c.height=854;
+    const g=c.getContext('2d');
+    const top=.298*h,span=.646*h;
+    // Keep scale and colours continuous on both sides of the mirrored band.
+    g.drawImage(summer,0,0,summer.width,3,0,0,w,top+1);
+    const panel=(x,width)=>{
+      g.drawImage(summer,x,top,width,span);
+      g.drawImage(summer,0,summer.height-1,summer.width,1,x,top+span-1,width,h);
+    };
+    panel(w*.09,w*.78);
+    g.save();g.scale(-1,1);panel(-w*.09,w*.78);panel(-w*1.65,w*.78);g.restore();
+    const haze=g.createLinearGradient(0,.41*h,0,.92*h);
+    haze.addColorStop(0,'rgba(190,205,225,.09)');
+    haze.addColorStop(.42,'rgba(186,197,225,.18)');
+    haze.addColorStop(1,'rgba(180,173,196,.56)');
+    g.fillStyle=haze;g.fillRect(0,0,w,h);
+    skies[0]=c;
+    if(scene.userData.timeOfDay===0)refresh();
+  };
+  if(!overlook)summer.src=new URL('./art/daylight.webp',import.meta.url).href;
   source.onload=refresh;
   source.src=new URL('./art/horizon.webp',import.meta.url).href;
   return refresh;
@@ -165,7 +198,7 @@ export function lightCity(scene,world,renderer,hero) {
   sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.00015;sun.shadow.normalBias=.012;
   scene.add(sun.target);
   const edge=new T.DirectionalLight('#ffbb78',1.25);
-  edge.position.set(4.5,1.6,-7.2);scene.add(edge);
+  edge.position.set(-5.4,1.6,-7.2);scene.add(edge);
   const shade=contact(scene,world.groundHeight),friend=contact(scene,world.groundHeight);
   const refresh=skyline(scene,renderer.software);
   // A soft bounce on the coat keeps the ear tufts and paws readable in shadow.
@@ -179,7 +212,7 @@ export function lightCity(scene,world,renderer,hero) {
     offset.fromArray(preset.dir);scene.userData.sunVector=offset;
     right.crossVectors(sun.up,offset).normalize();
     up.crossVectors(offset,right).normalize();
-    coatLight.intensity=[1.01,1.05,2.1][index];
+    coatLight.intensity=[1.26,1.15,2.1][index];
     coatLight.color.set(['#ffdfb1','#ffd7a1','#c4ceff'][index]);
     if(ambient){ambient.color.set(preset.sky);ambient.groundColor.set(preset.ground);ambient.intensity=preset.light}
     sun.color.set(preset.sun);sun.intensity=preset.key;edge.color.set(preset.edge);edge.intensity=preset.rim;
@@ -248,8 +281,8 @@ export function followCamera(camera,world,hero){
     zoom+=(pull-zoom)*(instant?1:1-Math.exp(-dt*4));
     if(Math.abs(pull-zoom)<.001)zoom=pull;
     if(Math.abs(base-smoothY)<.0005)smoothY=base;
-    const dist=photo?(portrait?Math.max(2.04,1.04/camera.aspect):2.11):(portrait?3.95:3.74)+zoom;
-    const lift=photo?.506+jump:(portrait?1.28:1.268)+.65*jump;
+    const dist=photo?(portrait?Math.max(2.04,1.04/camera.aspect):2.11):(portrait?3.76:3.52)+zoom;
+    const lift=photo?.506+jump:(portrait?1.26:1.142)+.65*jump;
     const v=Math.sin(tilt),h=Math.cos(tilt);
     aim.set(p.x,smoothY+lift,p.z);
     ray.set(Math.sin(yaw)*h,v,Math.cos(yaw)*h);
