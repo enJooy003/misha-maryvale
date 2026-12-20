@@ -1,10 +1,11 @@
+import {cat} from "../belka.js";
 import {dog} from '../character.js';
 import * as T from '../vendor/three.js';
 import {createDogBody,queueJump,stepDog} from '../physics.js';
 import {groundHeight} from '../streets.js';
 import assert from 'node:assert/strict';
 const space={move(a,dx,dz){a.x+=dx;a.z+=dz}},r=x=>Number(x.toFixed(5)),flat=()=>0;
-for(const d of [dog(),dog('#c3a278',false)]) {
+for(const d of [dog(),cat()]) {
 const legs=d.userData.legs,pt=new T.Vector3(),minH=new T.Box3();
 for(const [v,doTurn,doJump,ground,start] of [[0,0,0,flat,28],[1,0,0,flat,28],[3.18,0,0,flat,28],[6.9,0,0,flat,28],[7.6,0,0,flat,28],[2,1,0,flat,28],[3.18,0,1,flat,28],[.5,0,0,groundHeight,27],[3.18,1,1,groundHeight,26],[4,2,0,flat,26]]){
 let maxslide=0,steps=[0,0,0,0],maxdown=1,maxup=0,contacts=0,checks=0,worst=0,flying=0;

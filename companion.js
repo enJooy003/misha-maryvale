@@ -1,4 +1,4 @@
-// Luna shares the player's acceleration, turning and contact solver. This
+// Belka shares the player's acceleration, turning and contact solver. This
 // controller only supplies a desired velocity. It never writes a position.
 const {hypot,min,max,sin,cos,abs,sqrt}=Math;
 const length=(a,b)=>hypot(a.x-b.x,a.z-b.z);
@@ -6,7 +6,7 @@ const offsets=[[1.47,.72],[1.51,-.26],[1.07,1.3],[.58,1.68],[0,1.82],[.8,-1.36]]
 
 // A bounded eight-neighbour search for the occasional case in which neither
 // Misha nor his recent footsteps can be seen (e.g. a van stopped between them).
-// Each edge is swept at the dog's full radius, including diagonal edges.
+// Each edge is swept at Belka's full radius, including diagonal edges.
 function detour(space,start,goal,obstacles) {
   // Search backwards from the formation slot to find even narrow entrances.
   const size=length(start,goal)>18 ? .85 : .53, r=start.radius;
@@ -87,10 +87,10 @@ export function createCompanion(space){
         if(!space.clear(p.x,p.z,width?r+.065:r,near))continue;
         if(!space.line(hero.x,hero.z,p.x,p.z,r,cars))continue;
         const reachable=visible(p);
-        // Look a stride ahead so Luna changes line before reaching a post.
+        // Look a stride ahead so Belka changes line before reaching a post.
         const blockedAhead=hero.speed>.8&&!space.line(p.x,p.z,
           p.x+hero.vx*.34,p.z+hero.vz*.34,r,cars);
-        // Keep the dog just off the camera axis and avoid left-right jitter.
+        // Keep the cat just off the camera axis and avoid left-right jitter.
         const cameraPenalty=(x*cx+z*cz>.4&&abs(x*cz-z*cx)<.83)?2:0;
         const score=j*.48+(flip<0 ? .55 : 0)+cameraPenalty+length(p,buddy)*.53
           +(reachable?0:12)+(blockedAhead?4.7:0);
@@ -107,7 +107,7 @@ export function createCompanion(space){
     if(direct){
       side=chosen;route.length=0;waypoint={x:slot.x-hero.x,z:slot.z-hero.z};return;
     }
-    // A one-dog alley may have no legal flank. Stop short of the leader.
+    // A narrow alley may have no legal flank. Stop short of the leader.
     if(dist<2.1&&space.line(buddy.x,buddy.z,hero.x,hero.z,r,cars)){
       waypoint=null;route=[];return;
     }

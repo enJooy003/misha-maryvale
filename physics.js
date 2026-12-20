@@ -212,7 +212,7 @@ export function createSimulation(world,traffic,companion,space,dynamics){
   const dogs=[hero,buddy],cars=traffic.bodies;
   let stamina=100,winded=false,fast=false,clock=0,bank=0;
   function findSlot(start){
-    // Restore Luna on the same side of any wall as Misha.
+    // Restore Belka on the same side of any wall as Misha.
     for(const d of [1.73,1.42,2.1,1.29])for(let n=0;n<32;n++){
       const a=2.72+Math.ceil(n/2)*(n%2?1:-1)*Math.PI/16;
       const x=start.x+cos(a)*d,z=start.z+sin(a)*d;
@@ -222,10 +222,10 @@ export function createSimulation(world,traffic,companion,space,dynamics){
   }
   function reset(state){
     const start=space.nearby(state.x,state.z);
-    const luna=state.friend?findSlot(start):
+    const belka=state.friend?findSlot(start):
       space.nearby(39,18);
     Object.assign(hero,createDogBody(start.x,start.z,0,groundHeight));
-    Object.assign(buddy,createDogBody(luna.x,luna.z,.6,groundHeight));
+    Object.assign(buddy,createDogBody(belka.x,belka.z,.6,groundHeight));
     if(hypot(hero.x-buddy.x,hero.z-buddy.z)<2*DOG_RADIUS){
       const free=space.nearby(hero.x,hero.z,DOG_RADIUS,[{x:buddy.x,z:buddy.z,r:buddy.radius}]);
       hero.x=free.x;hero.z=free.z;hero.y=groundHeight(hero.x,hero.z);

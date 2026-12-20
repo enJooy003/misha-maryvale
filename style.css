@@ -207,3 +207,7 @@ dialog h2{font:700 32px var(--font);text-transform:uppercase}
   #settings-view{left:var(--ls);transform:none}
   #settings-view button{padding:0 10px}
 }
+@media(max-width:590px){
+  #settings-view{width:calc(100% - var(--ls) - var(--rs));max-width:calc(100% - 16px);font-size:clamp(12px,3.8vw,15px)}
+  #settings-view button{flex:1;padding:0 3px;letter-spacing:0}
+}

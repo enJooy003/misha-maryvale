@@ -88,7 +88,7 @@ function stop(sim,space,dogIndex){
     for(let n=0;n<4/STEP;n++){sim.advance(STEP,wait,false);allClear(sim,space)}
     assert(car.z<stop-3,'Car failed to resume');
   }
-  console.log('PASS brake and hold',dogIndex?'Luna':'Misha',speeds.join(' '),'clear gap',+(stop-2-car.d*.5-DOG_RADIUS).toFixed(2));
+  console.log('PASS brake and hold',dogIndex?'Belka':'Misha',speeds.join(' '),'clear gap',+(stop-2-car.d*.5-DOG_RADIUS).toFixed(2));
 }
 function randomWalk(sim,space){
   let seed=36512;

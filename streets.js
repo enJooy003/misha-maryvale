@@ -1,5 +1,5 @@
 import * as T from './vendor/three.js';
-import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.6.0';
+import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.7.0';
 
 // Each surface family is issued in one draw. UVs are dimensioned in metres so
 // adjacent buildings, sidewalks and strips of asphalt keep the same texel scale.

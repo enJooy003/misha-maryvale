@@ -1,9 +1,10 @@
+import {cat} from "./belka.js?v=0.7.0";
 import * as T from './vendor/three.js';
-import {dog} from './character.js?v=0.6.0';
-import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.6.0';
-import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.6.0';
-import {addLandscape} from './landscape.js?v=0.6.0';
-import {car,headlightFill} from './vehicles.js?v=0.6.0';
+import {dog} from './character.js?v=0.7.0';
+import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.7.0';
+import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.7.0';
+import {addLandscape} from './landscape.js?v=0.7.0';
+import {car,headlightFill} from './vehicles.js?v=0.7.0';
 export {T,dog};
 const mats=new Map();
 const mat=color=>{if(!mats.has(color))mats.set(color,new T.MeshStandardMaterial({color,roughness:.82}));return mats.get(color)};
@@ -40,7 +41,7 @@ function streetscape(scene,s,boxes,software){
   }
   function palm(x,z,h,species){palms.push([x,z,h,groundHeight(x,z),species])}
   function cactus(x,z,h){
-    // Keep a clear gap at the doghouse approach for reunions with Luna.
+    // Keep a clear gap at the doghouse approach for reunions with Belka.
     if(x < -38 && x > -41 && z>38 && z<40.5)x-=1.4;
     // Agaves in the two stone planters sit on their soil, not below it.
     for(const [cx,cz] of planters){
@@ -266,9 +267,9 @@ export function makeWorld(scene,{software=false}={}){
     g.rotation.y=axis==='x'?-direction*Math.PI/2:direction===1?Math.PI:0;
     scene.add(g);traffic.push({mesh:g,speed,direction,axis});
   }
-  const home=shelter(scene,boxes),pickups=collectables(scene,software),buddy=dog('#c3a278',false);
+  const home=shelter(scene,boxes),pickups=collectables(scene,software),buddy=cat();
   buddy.position.set(39,groundHeight(39,18),18);buddy.rotation.y=.6;scene.add(buddy);
-  const buddyLabel=label(scene,'ЛУНА',39,1.6,18,1.4,'#fff3d7','#3c706c');
+  const buddyLabel=label(scene,'БЕЛКА',39,1.6,18,1.68,'#fff3d7','#3c706c');
   const marker=new T.Group();
   const ring=mesh(marker,new T.TorusGeometry(1.4,.043,8,56),0,0,0,new T.MeshBasicMaterial({color:'#ffcb63',toneMapped:false,transparent:true,opacity:.83}));
   ring.rotation.x=Math.PI/2;scene.add(marker);

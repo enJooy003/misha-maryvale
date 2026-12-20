@@ -55,14 +55,14 @@ function check(n,scenario,period=0) {
 }
 check(300,()=>[]);
 check(90,()=>[dog(1.47,2),dog(-12,33.54)]);
-const first=bodies[0],player=dog(0,40),luna=dog(39,18),list=[player,luna],dt=1/90;
+const first=bodies[0],player=dog(0,40),belka=dog(39,18),list=[player,belka],dt=1/90;
 function steps(t){for(let i=0;i<Math.round(90*t);i++)sim.step(dt,list)}
 sim.reset(list);steps(6.7);const z0=first.z;assert.equal(first.speed,0);assert(first.braking);assert(first.z<37);
 console.log('Misha stop',z0);
-player.x=6.01;steps(2);assert.equal(first.z,z0);player.x=7.1;luna.x=0;luna.z=40;steps(2);assert.equal(first.z,z0);
-console.log('Luna holds car',first.speed);
-luna.x=8;steps(2);assert(first.z>z0+.5);console.log('resumed',first.z,first.speed);
-player.x=-10;player.z=31;player.vx=4;luna.x=39;luna.z=18;
+player.x=6.01;steps(2);assert.equal(first.z,z0);player.x=7.1;belka.x=0;belka.z=40;steps(2);assert.equal(first.z,z0);
+console.log('Belka holds car',first.speed);
+belka.x=8;steps(2);assert(first.z>z0+.5);console.log('resumed',first.z,first.speed);
+player.x=-10;player.z=31;player.vx=4;belka.x=39;belka.z=18;
 sim.reset(list);steps(1.8);
 for(let i=0;i<2*90;i++){player.x+=player.vx*dt;sim.step(dt,list)}
 player.vx=0;steps(2);
