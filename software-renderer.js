@@ -54,11 +54,21 @@ function antialias(frame,w,h) {
 // It only changes when changing the time of day. Buildings, poles, benches,
 // billboard supports and vegetation share the same soft ground shadow.
 const shadowSize=2048, units=shadowSize/192;
+// A vehicle, leaf or lamp can share a material with a stationary mesh.
+// The physics group, never its material, determines the depth layer.
+function liveActor(mesh) {
+  for(let o=mesh;o;o=o.parent) if(o.userData.dynamic||o.userData.originalCharacter)return true;
+  return false;
+}
+function sameView(a,b) {
+  for(let i=0;i<16;i++) if(Math.abs(a.elements[i]-b.elements[i])>1e-5)return false;
+  return true;
+}
 function castShadows(scene,time) {
   const size=shadowSize,mid=size/2,mask=new Uint8Array(size*size);
   const sx=[52/39,45/24,30/44][time],sz=[41/39,47/24,45/44][time];
   for(const mesh of scene.children) {
-    if(!mesh.isMesh||mesh.userData.webglOnly||!mesh.visible) continue;
+    if(!mesh.isMesh||mesh.userData.webglOnly||!mesh.visible||liveActor(mesh)) continue;
     const tree=mesh.material.isMeshLambertMaterial;
     if(!tree&&!(mesh.name.startsWith('Maryvale')&&mesh.castShadow)) continue;
     const geo=mesh.geometry,idx=geo.index?.array,p=geo.attributes.position.array,m=mesh.matrixWorld.elements;
@@ -136,9 +146,12 @@ export class SoftwareRenderer {
     this.floors=[];
     this.decals=[];
     this.staticMeshes=[];
+    this.foliage=[];
     this.moving=[];
     this.cachedView=new T.Matrix4();
     this.staticState=new WeakMap();
+    this.studio=[];
+    this.coats=new WeakMap();
     this.translucent=[];
   }
   setQuality(quality) {this.quality=budgets[quality]?quality:'high'}
@@ -155,7 +168,7 @@ export class SoftwareRenderer {
     this.depth=new Float32Array(w*h);
     this.street=new Uint32Array(w*h);
     this.streetDepth=new Float32Array(w*h);
-    this.cachedView.identity();this.lastMoving=false;this.slow=false;
+    this.cachedView.identity();this.slow=false;
     this.skyKey='';
   }
 
@@ -235,7 +248,7 @@ export class SoftwareRenderer {
         }
       }
     }
-    this.frame.set(sky);
+    this.frame.set(sky.subarray(0,w*h));
   }
 
   render(scene,camera) {
@@ -252,12 +265,13 @@ export class SoftwareRenderer {
     // Keep an opaque street layer when the camera is stationary. Cars, dogs,
     // pick-ups and translucent shadows still run the depth test every frame.
     const sky=scene.userData.horizonImage;
-    const moving=!this.cachedView.equals(this.vp);
-    const fast=moving&&this.lastMoving&&this.slow;
-    this.lastMoving=moving;
+    const moving=!sameView(this.cachedView,this.vp);
+    // Start the low-cost path on the first input frame. A full-size
+    // refresh at the start of every pan would block touch handling.
+    const fast=moving&&this.slow&&this.cachedPortrait===this.portrait;
     let changed=moving||this.refine||this.cachedPortrait!==this.portrait||this.cachedTime!==this.time||this.cachedSky!==sky;
-    this.floors.length=this.translucent.length=this.moving.length=this.decals.length=0;
-    let count=0;
+    this.floors.length=this.foliage.length=this.translucent.length=this.moving.length=this.decals.length=0;
+    let count=0,poses=0,repaint=false;
     scene.traverseVisible(mesh=>{
       if(!mesh.isMesh) return;
       if(mesh.userData.webglOnly) {
@@ -269,10 +283,34 @@ export class SoftwareRenderer {
       }
       const mat=mesh.material;
       if(!mat?.color || !mat.visible || mat.opacity<.01 || !this.frustum.intersectsObject(mesh)) return;
-      // Traffic pauses in the studio, so the lens can blur the vehicles too.
-      if((this.portrait&&mesh.name.startsWith('vehicle-')) ||
-         (mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||
-             mesh.userData.sign||mat.isMeshLambertMaterial))) {
+      // In photo mode the game freezes all physics. Watch visibility,
+      // stance, light and image changes so holding a still costs next
+      // to nothing. Gameplay always paints moving objects, even at rest.
+      if(this.portrait) {
+        const i=poses++,pose=this.studio[i]??(this.studio[i]={world:new T.Matrix4()});
+        if(pose.mesh!==mesh || !mesh.matrixWorld.equals(pose.world) || pose.image!==mat.map?.image ||
+          pose.colorVersion!==mesh.geometry.attributes.color?.version || pose.opacity!==mat.opacity) {
+          pose.mesh=mesh;pose.world.copy(mesh.matrixWorld);pose.image=mat.map?.image;
+          pose.colorVersion=mesh.geometry.attributes.color?.version;pose.opacity=mat.opacity;
+          repaint=true;
+        }
+      }
+      // Cache parked cars in the street layer. Traffic only freezes in the
+      // studio. Signal lenses and the ball always use the current transform.
+      const vehicle=mesh.name.startsWith('vehicle-');
+      const street=mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||
+           mesh.userData.sign||mat.isMeshLambertMaterial);
+      if((vehicle&&this.portrait)||((street||vehicle)&&!liveActor(mesh))) {
+        if(fast&&mesh.userData.sign){
+          const d2=camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld));
+          if(d2>45*45&&mesh.geometry.parameters?.width<3.5)return;
+        }
+        if(fast&&mat.isMeshLambertMaterial) {
+          const d2=camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld));
+          // Below the width of a few screen pixels, leave the distant canopy
+          // to the skyline until the view settles. Keep close shrubs intact.
+          if(d2>115*115 || (d2>52*52 && mesh.geometry.attributes.position.count<=12))return;
+        }
         const map=mat.map?.image;
         let state=this.staticState.get(mesh);
         if(!state) {
@@ -287,20 +325,27 @@ export class SoftwareRenderer {
       } else if(mat.transparent) this.translucent.push(mesh);
       else this.moving.push(mesh);
     });
+    if(this.portrait&&!changed&&!repaint&&this.studio.length===poses&&this.staticMeshes.length===count)return;
+    if(this.portrait)this.studio.length=poses;
     if(changed||this.staticMeshes.length!==count) {
       this.staticMeshes.length=count;
       if(!this.shade||this.cachedTime!==this.time) this.shade=castShadows(scene,this.time);
       const start=performance.now(),w=this.w,h=this.h;
+      this.inMotion=fast;
       if(fast) {
         this.w=Math.ceil(w*.5);this.h=Math.ceil(h*.5);
       }
       this.background(camera,sky);
-      this.depth.fill(0);
+      this.depth.fill(0,0,this.w*this.h);
       for(const mesh of this.staticMeshes) {
         if(mesh.material.transparent) this.decals.push(mesh);
         else if(mesh.userData.floor) this.floors.push(mesh);
+        else if(mesh.material.isMeshLambertMaterial) this.foliage.push(mesh);
         else this.draw(mesh);
       }
+      // Occlude the far foliage with the opaque walls before sampling
+      // overlapping cut-out leaf textures.
+      for(const mesh of this.foliage) this.draw(mesh);
       for(let i=this.floors.length-1;i>=0;i--) this.draw(this.floors[i]);
       for(const mesh of this.decals) this.draw(mesh);
       if(fast) {
@@ -323,13 +368,14 @@ export class SoftwareRenderer {
       } else {
         if(this.quality!=='light')focusStreet(this.frame,this.depth,this.street,w,h,this.portrait);
         this.street.set(this.frame);this.streetDepth.set(this.depth);
-        if(moving&&this.cachedSky===sky)this.slow=performance.now()-start>42;
+        if(moving||this.refine)this.slow=performance.now()-start>42;
       }
       this.refine=!!fast;this.cachedPortrait=this.portrait;
       this.cachedView.copy(this.vp);this.cachedTime=this.time;this.cachedSky=sky;
     } else {
       this.frame.set(this.street);this.depth.set(this.streetDepth);
     }
+
     for(const dog of scene.children) if(dog.visible&&dog.userData.originalCharacter)this.dogShadow(dog);
     for(const mesh of this.moving) this.draw(mesh);
     for(const mesh of this.translucent) this.draw(mesh);
@@ -367,8 +413,30 @@ export class SoftwareRenderer {
     }
   }
 
+  // A tuft consists of five triangles following the spine of a hair lock.
+  // Keep the entire length and taper at a distance, reducing only the
+  // number of internal bends. Use the original geometry in stills and the
+  // studio, including every individual guard hair.
+  motionCoat(geo) {
+    if(this.coats.has(geo))return this.coats.get(geo);
+    const count=geo.attributes.position.count;
+    if(count%7 || geo.index?.count!==count/7*15)return geo;
+    const n=count/7,out=new T.BufferGeometry(),indices=[];
+    for(const [key,a] of Object.entries(geo.attributes)){
+      const stride=a.itemSize,attr=new Float32Array(n*5*stride);
+      for(let t=0,k=0;t<n;t++)for(const p of [0,1,2,3,6]){
+        const el=(t*7+p)*stride;
+        for(let i=0;i<stride;i++)attr[k++]=a.array[el+i];
+      }
+      out.setAttribute(key,new T.BufferAttribute(attr,stride));
+    }
+    for(let i=0;i<n*5;i+=5)indices.push(i,i+1,i+2,i+2,i+1,i+3,i+2,i+3,i+4);
+    out.setIndex(indices);this.coats.set(geo,out);return out;
+  }
+
   draw(mesh) {
-    const geo=mesh.geometry,mat=mesh.material,attrs=geo.attributes;
+    const reduced=mesh.userData.softwareFur&&this.inMotion&&!this.portrait;
+    const geo=reduced?this.motionCoat(mesh.geometry):mesh.geometry,mat=mesh.material,attrs=geo.attributes;
     const p=attrs.position.array,n=attrs.normal?.array,c=mat.vertexColors&&attrs.color?.array,uv=attrs.uv?.array;
     const idx=geo.index?.array,verts=this.verts,near=this.near;
     const m=this.mvp.multiplyMatrices(this.vp,mesh.matrixWorld).elements;
@@ -377,6 +445,8 @@ export class SoftwareRenderer {
     this.wrapS=map?.wrapS===T.RepeatWrapping;
     this.wrapT=map?.wrapT===T.RepeatWrapping;
     this.opacity=mat.transparent ? mat.opacity : 1;
+    this.wall=!!tex&&mat.depthWrite&&!mat.transparent&&!mat.alphaTest&&
+      (mesh.name==='Maryvale • wall'||mesh.name==='Maryvale • facade'||mesh.name==='Maryvale • brick');
     this.write=mat.depthWrite;
     this.side=mat.side;
     this.additive=mat.blending===T.AdditiveBlending;
@@ -491,6 +561,61 @@ export class SoftwareRenderer {
     if(count===4) this.triangle(out[0],out[2],out[3]);
   }
 
+  groundRow(lo,hi,y,q,tex,r,g,blue,rowU,rowV,ux,vx){
+    const w=this.w,h=this.h,eye=this.eye,pm=this.lens,shadow=this.shade;
+    const sunLoss=this.time===2?.18:this.time===1?.49:.47;
+    const pix=this.image.data,depth=this.depth,haze=this.fog;
+    // A level camera has constant depth across each horizontal strip of
+    // asphalt. Share its perspective divide and fog across the whole run.
+    const d=1/q,fog=Math.max(0,Math.min(.91,(d-10)*.007)),gain=(1-fog)/255;
+    const rr=r*gain,gg=g*gain,bb=blue*gain,fr=haze[0]*fog,fg=haze[1]*fog,fb=haze[2]*fog;
+    const stepU=ux*d,stepV=vx*d;
+    const samples=tex.close||tex;
+    const px=(2*(lo+.5)/w-1)/pm[0],py=(1-2*(y+.5)/h)/pm[5];
+    let mx=shadowSize*.5+units*(eye[12]+(px*eye[0]+py*eye[4]-eye[8])*d);
+    let mz=shadowSize*.5+units*(eye[14]+(px*eye[2]+py*eye[6]-eye[10])*d);
+    const mxStep=2*units*d*eye[0]/(w*pm[0]),mzStep=2*units*d*eye[2]/(w*pm[0]);
+    let s=rowU*d,t=rowV*d;
+    for(let i=y*w+lo,end=y*w+hi;i<end;i++,s+=stepU,t+=stepV,mx+=mxStep,mz+=mzStep) {
+      if(q<=depth[i])continue;
+      const u=s-Math.floor(s),v=t-Math.floor(t);
+      const rgb=samples.rgba[(u*samples.w|0)+(v*samples.h|0)*samples.w];
+      const k=i*4;
+      const shade=mx>=0&&mx<shadowSize&&mz>=0&&mz<shadowSize?
+        shadow[(mx|0)+(mz|0)*shadowSize]*(sunLoss/255):0;
+      pix[k]=(rgb&255)*rr*(1-shade)+fr;
+      pix[k+1]=((rgb>>>8)&255)*gg*(1-shade*.92)+fg;
+      pix[k+2]=((rgb>>>16)&255)*bb*(1-shade*.68)+fb;
+      depth[i]=q;
+    }
+  }
+
+  // Opaque walls and shop fronts never blend, so avoid the more expensive
+  // translucent, cutout and close-character path for their large spans.
+  buildingRow(lo,hi,y,q,qx,tex,u,v,ux,vx,r,g,b,rx,gx,bx) {
+    const pix=this.image.data,depth=this.depth,haze=this.fog,emission=this.emission;
+    const gain=this.emissionGain,repeat=this.wrapS&&this.wrapT;
+    const tw=tex.w-1,th=tex.h-1,src=tex.data;
+    for(let i=y*this.w+lo,end=y*this.w+hi;i<end;i++,u+=ux,v+=vx,q+=qx,r+=rx,g+=gx,b+=bx){
+      if(q<=depth[i])continue;
+      const d=1/q,s=u*d,t=v*d;
+      const tx=repeat?s-Math.floor(s):clamp(s),ty=repeat?t-Math.floor(t):clamp(t);
+      const j=4*((tx*tw+.5|0)+(ty*th+.5|0)*tex.w),k=4*i;
+      let red=r*(src[j]/255),green=g*(src[j+1]/255),blue=b*(src[j+2]/255);
+      if(emission){
+        const e=((tx*(emission.w-1)|0)+(ty*(emission.h-1)|0)*emission.w)*4;
+        red+=emission.data[e]*gain;
+        green+=emission.data[e+1]*gain*.81;
+        blue+=emission.data[e+2]*gain*.54;
+      }
+      if(d>10) {
+        const f=Math.min(.91,(d-10)*.007);
+        red+=(haze[0]-red)*f;green+=(haze[1]-green)*f;blue+=(haze[2]-blue)*f;
+      }
+      pix[k]=red;pix[k+1]=green;pix[k+2]=blue;depth[i]=q;
+    }
+  }
+
   triangle(a,b,c) {
     const w=this.w,h=this.h;
     if(Math.max(a.x,b.x,c.x)<0||Math.min(a.x,b.x,c.x)>=w||
@@ -509,8 +634,6 @@ export class SoftwareRenderer {
     const map=this.tex,pix=this.image.data,depth=this.depth,haze=this.fog;
     const flat=map&&this.flat&&Math.abs(qx)<1e-10;
     const emission=this.emission;
-    const eye=this.eye,pm=this.lens,shadow=this.shade;
-    const sunLoss=this.time===2?.18:this.time===1?.49:.47;
     // UV footprint in pixels falls with the cube of reciprocal depth. One
     // mip level per scanline is enough for the boulevard's horizontal planes.
     const footprint=map && map.levels.length>1 ? map.w*map.h*a.q*b.q*c.q*
@@ -538,28 +661,11 @@ export class SoftwareRenderer {
         tex=map.levels[Math.max(0,Math.min(map.levels.length-1,level))];
       }
       if(flat) {
-        // A level camera has constant depth across each horizontal strip of
-        // asphalt. Share its perspective divide and fog across the whole run.
-        const d=1/q,fog=Math.max(0,Math.min(.91,(d-10)*.007)),gain=(1-fog)/255;
-        const rr=r*gain,gg=g*gain,bb=blue*gain,fr=haze[0]*fog,fg=haze[1]*fog,fb=haze[2]*fog;
-        const stepU=ux*d,stepV=vx*d;
-        const samples=tex.close||tex;
-        const px=(2*(lo+.5)/w-1)/pm[0],py=(1-2*(y+.5)/h)/pm[5];
-        let mx=shadowSize*.5+units*(eye[12]+(px*eye[0]+py*eye[4]-eye[8])*d);
-        let mz=shadowSize*.5+units*(eye[14]+(px*eye[2]+py*eye[6]-eye[10])*d);
-        const mxStep=2*units*d*eye[0]/(w*pm[0]),mzStep=2*units*d*eye[2]/(w*pm[0]);
-        let s=(rowU+ux*dx)*d,t=(rowV+vx*dx)*d;
-        for(let i=y*w+lo,end=y*w+hi;i<end;i++,s+=stepU,t+=stepV,mx+=mxStep,mz+=mzStep) {
-          if(q<=depth[i])continue;
-          const u=s-Math.floor(s),v=t-Math.floor(t);
-          const rgb=samples.rgba[(u*samples.w|0)+(v*samples.h|0)*samples.w];
-          const k=i*4;
-          const shade=(shadow[(mx|0)+(mz|0)*shadowSize]||0)*(sunLoss/255);
-          pix[k]=(rgb&255)*rr*(1-shade)+fr;
-          pix[k+1]=((rgb>>>8)&255)*gg*(1-shade*.92)+fg;
-          pix[k+2]=((rgb>>>16)&255)*bb*(1-shade*.68)+fb;
-          depth[i]=q;
-        }
+        this.groundRow(lo,hi,y,q,tex,r,g,blue,rowU+ux*dx,rowV+vx*dx,ux,vx);
+        continue;
+      }
+      if(this.wall){
+        this.buildingRow(lo,hi,y,q,qx,tex,rowU+ux*dx,rowV+vx*dx,ux,vx,r+rx*dx,g+gx*dx,blue+zx*dx,rx,gx,zx);
         continue;
       }
       for(let i=y*w+lo,end=y*w+hi;i<end;i++,dx++,q+=qx) {

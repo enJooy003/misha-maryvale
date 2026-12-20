@@ -1,7 +1,7 @@
 import * as T from './vendor/three.js';
 
 // A longitudinal coachwork loft. Every colour of a body style shares the same
-// indexed buffers; stationary and moving cars both cost four opaque draws.
+// indexed buffers. Only a moving car gets independently rotating axles.
 const garage = new Map(), paints = new Map();
 const dark = '#090c11', chrome = '#a4b1b8', rubber = '#151619';
 // Keep sharp street reflections separate from the prefiltered sky lighting.
@@ -19,6 +19,10 @@ function clearcoat(material,glass=false){
       vec2 streetUV=vec2(0.5+atan(R.x,-R.z)*0.159155,
                          clamp(0.45+R.y*.415,0.015,.985));
       vec3 street=texture2D(streetMap,streetUV).rgb;
+      // The panorama has no zenith or nadir. Fade the polar cap into
+      // skylight before the azimuth becomes undefined on the windshield.
+      vec3 cap=R.y>0.?vec3(.39,.52,.78):vec3(.095,.076,.068);
+      street=mix(street,cap,smoothstep(.72,.975,abs(R.y)));
       float edge=1.-clamp(dot(V,normal),0.,1.);
       vec3 reflected=street*streetGain;
       ${glass?
@@ -47,38 +51,29 @@ const materials = {
   lights: new T.MeshBasicMaterial({vertexColors:true, toneMapped:false}),
   shade: new T.MeshBasicMaterial({vertexColors:true, transparent:true, depthWrite:false})
 };
-// Rotate just the wheel vertices in the trim batch. Travel in the local
-// forward axis sets the angle; wheels stop as soon as the car does.
-materials.trim.onBeforeCompile=shader=>{
-  const spin=statement=>`if(axle.x>0.){
-    float angle=dot(modelMatrix[3].xyz,modelMatrix[2].xyz)/axle.x;
-    float c=cos(angle),s=sin(angle);
-    mat2 roll=mat2(c,s,-s,c);
-    ${statement}
-  }`;
-  shader.vertexShader='attribute vec2 axle;\n'+shader.vertexShader
-    .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n'+spin('objectNormal.yz=roll*objectNormal.yz;'))
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n'+spin('transformed.yz=axle+roll*(position.yz-axle);'));
-};
-function build(kind, low) {
+const brakes=new T.MeshBasicMaterial({vertexColors:true,toneMapped:false});
+function build(kind,low,moving) {
   const suv=kind===1, sport=kind===2;
   const H=suv?1.72:sport?1.31:1.46, belt=suv?1.03:sport?.87:.94;
   const rise=suv?.08:sport?-.035:0, tire=suv?.385:.348;
   const nose=suv?-2.28:-2.32, rear=sport?2.23:2.33;
   const frontAxle=-1.39, rearAxle=sport?1.31:1.38;
-  const buff={}, coord=new T.Vector3(), col=new T.Color(), palette=new Map(), axles=[];
+  const buff={}, coord=new T.Vector3(), col=new T.Color(), palette=new Map();
   let wheelZ=0;
-  function bucket(k){return buff[k]??={p:[], c:[], i:[]}}
+  function bucket(k){
+    if(moving&&k==='trim'&&wheelZ)k=wheelZ<0?'frontAxle':'rearAxle';
+    return buff[k]??={p:[], c:[], i:[]};
+  }
   function add(k, p, color='#ffffff', brightness=1, opacity=1) {
     const b=bucket(k), id=b.p.length/3;
     if(!palette.has(color))palette.set(color,new T.Color(color));
     col.copy(palette.get(color)).multiplyScalar(brightness);
     b.p.push(...p);b.c.push(col.r,col.g,col.b);if(k==='shade')b.c.push(opacity);
-    if(k==='trim')axles.push(wheelZ?tire:0,wheelZ);
+
     return id;
   }
   function sheet(k, rows, color, reverse=false) {
-    const start=bucket(k).p.length/3, w=rows[0].length, ix=buff[k].i;
+    const batch=bucket(k),start=batch.p.length/3,w=rows[0].length,ix=batch.i;
     rows.forEach((row,i)=>row.forEach((p,j)=>{
       const val=typeof color==='function'?color(i,j):color;
       add(k,p,...(Array.isArray(val)?val:[val]));
@@ -236,6 +231,12 @@ function build(kind, low) {
     lens(false,'trim',.329,.836,r,.065,.166,.019,'#490912');
     lens(false,'lights',.362,.812,r+.011,.014,.028,.028,'#ff3622');
     lens(false,'lights',.53,.81,r-.012,.012,.018,.028,'#ff2310');
+    if(moving){
+      lens(false,'brake',.349,.822,r+.013,.045,.112,.046,'#ff2110');
+      lens(false,'brake',.383,.756,r+.022,.017,.024,.051,'#ffb486');
+      // The centre repeater sits on the trailing edge below the glass.
+      if(s>0)stripe('brake',false,-.201,.201,.804,.804,.036,.036,.044,'#ff3217');
+    }
     lens(false,'trim',.422,.676,r-.019,.023,.028,.029,'#ced4d8',-.004);
     if(!low){
       lens(true,'trim',.593,.76,.392,.182,.123,.021,dark);
@@ -352,9 +353,11 @@ function build(kind, low) {
   for(const [type,b] of Object.entries(buff)){
     const geo=new T.BufferGeometry();geo.setIndex(b.i);
     geo.setAttribute('position',new T.Float32BufferAttribute(b.p,3));
-    if(type==='trim')geo.setAttribute('axle',new T.Float32BufferAttribute(axles,2));
+    // Axle coordinates are local to the unsprung hub, not the chassis.
+    const z=type==='frontAxle'?frontAxle:type==='rearAxle'?rearAxle:0;
+    if(z)geo.translate(0,-tire,-z);
     geo.setAttribute('color',new T.Float32BufferAttribute(b.c,type==='shade'?4:3));
-    geo.computeVertexNormals();geo.computeBoundingSphere();meshes.push({type,geo});
+    geo.computeVertexNormals();geo.computeBoundingSphere();meshes.push({type,geo,z,tire});
   }
   return meshes;
 }
@@ -366,7 +369,7 @@ export const headlightFill=new T.MeshBasicMaterial({
   depthWrite:false,toneMapped:false,visible:false,side:T.DoubleSide
 });
 function addHeadlights(parent,kind){
-  if(!headlightFill.map){
+  if(!headlightFill.map&&typeof document!=='undefined'){
     const c=document.createElement('canvas');c.width=c.height=128;
     const g=c.getContext('2d'),glow=g.createRadialGradient(64,64,0,64,64,64);
     for(const [p,a] of [[0,1],[.08,.97],[.17,.54],[.32,.19],[.62,.043],[1,0]])
@@ -402,17 +405,36 @@ function addHeadlights(parent,kind){
   parent.add(lamp);
 }
 export function car(color='#adbac4',variant=0,software=false,moving=false){
-  const key=(variant%3)+(software?3:0), g=new T.Group();
-  if(!garage.has(key))garage.set(key,build(variant%3,software));
+  const key=(variant%3)+(software?3:0)+(moving?6:0), g=new T.Group();
+  const sprung=[],wheels=[];
+  let brake;
+  g.userData.dynamic=moving;
+  g.userData.height=[1.49,1.79,1.35][variant%3];
+  if(!garage.has(key))garage.set(key,build(variant%3,software,moving));
   if(!software)streetReflections();
   if(!paints.has(color))paints.set(color,clearcoat(new T.MeshStandardMaterial({color,vertexColors:true,roughness:.195,metalness:.32,envMapIntensity:1.02})));
-  for(const {type,geo} of garage.get(key)){
-    let mat=type==='paint'?paints.get(color):materials[type];
+  for(const {type,geo,z,tire} of garage.get(key)){
+    const mat=z?materials.trim:type==='paint'?paints.get(color):type==='brake'?brakes:materials[type];
 
     const mesh=new T.Mesh(geo,mat);mesh.name='vehicle-'+type;
     if(!software&&(type==='paint'||type==='glass'))mesh.onBeforeRender=tuneReflection;
+    if(z){mesh.position.set(0,tire,z);wheels.push(mesh)}
+    else if(moving&&type!=='shade')sprung.push(mesh);
+    if(type==='brake'){brake=mesh;brake.visible=false}
     mesh.castShadow=type==='paint'||type==='glass';mesh.receiveShadow=type!=='shade';g.add(mesh);
   }
-  if(moving)addHeadlights(g,variant%3);
+  if(moving){
+    addHeadlights(g,variant%3);
+    const radius=wheels[0].position.y;
+    g.userData.drive=(travel,pitch,heave,braking)=>{
+      const roll=-(travel/radius)%(2*Math.PI);
+      for(const wheel of wheels)wheel.rotation.x=roll;
+      for(const part of sprung){
+        part.rotation.x=pitch;
+        part.position.y=heave;
+      }
+      brake.visible=braking;
+    };
+  }
   return g;
 }

@@ -1,5 +1,5 @@
 import * as T from './vendor/three.js';
-import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.4.0';
+import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.5.0';
 
 // Each surface family is issued in one draw. UVs are dimensioned in metres so
 // adjacent buildings, sidewalks and strips of asphalt keep the same texel scale.
@@ -8,6 +8,12 @@ export class Streets {
   random(){return (this.seed=Math.imul(this.seed,1664525)+1013904223>>>0)/4294967296}
   set(x,z,angle=0){this.x=x;this.z=z;this.a=angle;this.c=Math.cos(angle);this.s=Math.sin(angle);}
   point(x,y,z){return [this.x+this.c*x+this.s*z,y,this.z+this.c*z-this.s*x]}
+  // Keep the solid footprint in the same local frame as the corresponding
+  // mesh. Shop fronts are cardinal, the two billboard feet turn with the sign.
+  obstacle(boxes,kind,x,z,w,d,minY,maxY){
+    const [wx,,wz]=this.point(x,0,z),c=Math.abs(this.c),s=Math.abs(this.s);
+    boxes.push({kind,x:wx,z:wz,w:w*c+d*s,d:w*s+d*c,minY,maxY});
+  }
   material(key){
     if(!this.batches.has(key))this.batches.set(key,{p:[],uv:[],color:[],index:[]});
     return this.batches.get(key);
@@ -47,6 +53,7 @@ export class Streets {
     return m;
   }
   finish(){
+    const meshes={};
     for(const [key,batch] of this.batches){
       const geo=new T.BufferGeometry();
       geo.setAttribute('position',new T.Float32BufferAttribute(batch.p,3));geo.setAttribute('uv',new T.Float32BufferAttribute(batch.uv,2));
@@ -56,9 +63,10 @@ export class Streets {
       if(key==='wear'||key==='repair')mesh.renderOrder=-2;
       if(key==='paint')mesh.renderOrder=-1;
       if(key==='shade')mesh.renderOrder=1;if(['road','sidewalk','earth'].includes(key))mesh.userData.floor=true;
-      this.scene.add(mesh);
+      this.scene.add(mesh);meshes[key]=mesh;
     }
     this.batches.clear();
+    return meshes;
   }
 }
 const plotsX=[[-85,-38],[-26,-5.5],[5.5,26],[38,85]],plotsZ=[[-85,-38],[-26,26],[38,85]];
@@ -69,7 +77,8 @@ export function groundHeight(x,z) {
 }
 export function avenues(s) {
   s.set(0,0);
-  s.flat(0,0,0,180,180,'#e1dddb','road',2.82);
+  // Extend the asphalt past both the fog and the outermost traffic spawn.
+  s.flat(0,0,0,480,480,'#e1dddb','road',2.82);
   for(const [x,z,r,a] of [[-.85,38.94,4.35,.17],[2.65,33.12,3.8,1.24],[-3.29,28.6,4.31,1.65],
     [1.71,12.41,3.5,.51],[-2.8,-7.2,3.2,1.25],[.92,-32.62,5.01,.22],[-32,-17.29,5.42,3.27],
     [32,8.52,4.6,1.1],[12.08,33.1,3.9,.45],[-20.86,32.62,4.64,1.76],[-16.7,-32.55,3.6,.89]]){
@@ -145,7 +154,7 @@ export function welcome(s,boxes) {
     const z=-.265;
     s.box(x,base/2,z,.23,base,.26,wood);s.box(x,.25,z,.58,.35,.58,'#aa9782');
     s.box(x,1.24,z,.26,1.74,.32,'#393c3d');s.flat(x,.139,z,1.7,1.2,'#ffffff','shade');
-    const [wx,,wz]=s.point(x,0,z);boxes.push({x:wx,z:wz,w:.58,d:.58});
+    s.obstacle(boxes,'billboard',x,z,.58,.58,.075,base);
   }
   s.box(0,base,0,rw+.12,rh+.12,.21,steel);
   s.sign(0,base,.115,rw,rh,welcomeArt());
@@ -168,12 +177,15 @@ const shopTypes=[
   {x:0,y:627,top:88,bottom:616,cap:306,hem:366,edge:397,window:550,door:[267,373],glass:[46,584],cloth:'#973f31',sills:[130,316,503],sillY:256},
   {x:627,y:627,top:7,bottom:615,cap:264,hem:286,edge:351,window:549,door:[268,371],glass:[65,582],cloth:'#312d2a',sills:[]}
 ];
-function dressBay(s,type,cx,width,h,z,tint,upperStories,mirror){
+function dressBay(s,type,cx,width,h,z,tint,upperStories,mirror,boxes){
   const tile=shopTypes[type],dir=mirror?-1:1;
   const {x:x0,y:y0,top,bottom,cap,hem,edge,window,glass,door}=tile;
   const X=u=>cx+dir*(u-313.5)*width/619;
   const Y=v=>.12+(bottom-v)*h/(bottom-top);
   const W=(a,b)=>Math.abs(X(a)-X(b));
+  // Raised thresholds and door surrounds sit in front of the masonry.
+  const doorX=X((door[0]+door[1])/2),dw=W(...door);
+  s.obstacle(boxes,'porch',doorX,z+.23,dw+.14,.53,.108,.188);
   function panel(l,t,r,b,front,back=front,shade=1,color=tint){
     const x1=mirror?X(r):X(l),x2=mirror?X(l):X(r);
     s.quad('facade',[x1,Y(b),z+front],[x2,Y(b),z+front],[x2,Y(t),z+back],[x1,Y(t),z+back],
@@ -219,11 +231,10 @@ function dressBay(s,type,cx,width,h,z,tint,upperStories,mirror){
       s.face(X((a+b)*.5),.5*(Y(edge)+Y(window)),z+.042,W(a,b),Y(edge)-Y(window),'#e2c4ac','pane');
       s.box(X((a+b)*.5),Y(window),z+.089,W(a,b),.054,.151,frame,'metal');
     }
-    const dw=W(...door);
     for(const u of door)s.box(X(u),Y(edge)*.5+.056,z+.073,.056,Y(edge)-.12,.123,frame,'metal');
     s.box(X(door[1]-11),1.2,z+.115,.035,.43,.089,'#b79a68','metal');
-    s.box(X((door[0]+door[1])/2),.148,z+.23,dw+.14,.079,.53,'#c5b39e','sidewalk',2.2);
   }
+  s.box(doorX,.148,z+.23,dw+.14,.079,.53,'#c5b39e','sidewalk',2.2);
   // Upper floors reuse only the apartment part of the sheet.
   if(upperStories){
     const upper=Y(top);
@@ -239,7 +250,9 @@ export function storefront(s,entry,id,boxes){
   const [x,z,w,d,h,angle,name]=entry;
   const [wall,trim,bg,fg]=themes[id%themes.length];
   const sideways=Math.abs(Math.sin(angle))>.5,W=sideways?d:w,D=sideways?w:d;
-  boxes.push({x,z,w,d});
+  // The ground floor plinth, glass frames and corner pilasters project
+  // 16.5 cm from the rendered wall on all four sides.
+  boxes.push({x,z,w:w+.33,d:d+.33,kind:'building',minY:.1,maxY:h+.34});
   s.set(x,z,angle);
   const type=h<7?1:[2,0,3,2,0,1,2,3,0,2,1,0,0,1,1,3][id]??0;
   const brick=type===0||type===3,wallKey=brick?'brick':'wall',facade=brick?'#f7decf':wall;
@@ -263,6 +276,7 @@ export function storefront(s,entry,id,boxes){
         const key=brick?0:2,mask=shopTypes[key];
         if(h>7)s.face(cx,5.94,front+.011,bay,3.09,'#dbccc3','facade',.49,.18,(mask.x+5)/1254,1-(mask.y+288)/1254);
         s.box(cx,1.39,front+.081,1.47,2.54,.166,'#504842','metal');
+        s.obstacle(boxes,'door',cx+.49,front+.22,.15,.086,1.21,1.27);
         s.face(cx,1.39,front+.17,1.34,2.46,'#63594d','wall',.51,.94);
         s.box(cx+.49,1.24,front+.22,.15,.057,.086,'#98897c','metal');
         if(!s.software)for(let j=0;j<7;j++)s.box(cx,2+j*.068,front+.207,.82,.039,.061,'#362f2e','metal');
@@ -272,7 +286,7 @@ export function storefront(s,entry,id,boxes){
         const cx=(j+.5-count/2)*bay;
         const variant=first<7?1:j===0?type:choices[(j+id)%2];
         const tint=['#fff6ea','#edd7c8','#f5e6db','#e8e3df','#ead9ba'][(id+j+side+6)%5];
-        dressBay(s,variant,cx,bay,first,front,tint,upperStories,(id+side+j)%2===0);
+        dressBay(s,variant,cx,bay,first,front,tint,upperStories,(id+side+j)%2===0,boxes);
         const tile=shopTypes[variant],mid=.12+(tile.bottom-tile.hem)*first/(tile.bottom-tile.top);
         if(side===0&&j===Math.floor((count-1)/2)){
           const sw=Math.min(bay*.79,5.43),sh=sw*.158,depth=(variant===3?.67:variant===1?.96:1.04);
@@ -286,11 +300,12 @@ export function storefront(s,entry,id,boxes){
     for(const sign of [-1,1]){
       s.box(sign*(span/2-.078),h*.5+.1,front+.075,.16,h,.174,brick?'#b48b74':'#e6d3bf','wall',1.72,.66);
     }
+    s.obstacle(boxes,'pipe',-span/2+.298,front+.176,.32,.23,.12,h+.12);
     if(!s.software){
       s.pole(-span/2+.298,.12,front+.144,.051,h,'#8b7b68',.052,7);
       for(let j=0;j<h-1;j+=2.1)s.box(-span/2+.298,j+.62,front+.123,.141,.064,.19,'#664c3d','metal');
-      s.box(-span/2+.298,.67,front+.176,.32,.54,.23,'#79766a','metal');
     }
+    s.box(-span/2+.298,.67,front+.176,.32,.54,.23,'#79766a','metal');
     s.flat(0,.141,front+.32,span,1.36,'#ffffff','recess');
     s.flat(0,.139,front+.39,span*1.2,2.32,'#eee9df','shade');
   }

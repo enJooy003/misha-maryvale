@@ -4,4 +4,3 @@ export function collect(s,id,type){if(s.collected.includes(id))return false;s.co
 export function interact(s,who){if(who==='friend'&&s.stage===1){s.friend=true;s.stage=2;return true}if(who==='race'&&s.stage===2&&!s.race){s.race={next:0,left:65};return true}if(who==='home'&&s.stage===3&&s.coins>=100){s.coins-=100;s.home=true;s.stage=4;return true}return false}
 export function checkpoint(s,index){if(!s.race||s.race.next!==index)return false;s.race.next++;if(s.race.next===6){s.race=null;s.stage=3;s.coins+=100}return true}
 export function tickRace(s,dt){if(!s.race)return false;s.race.left-=dt;if(s.race.left<=0){s.race=null;return true}return false}
-export function blocked(x,z,boxes){if(Math.abs(x)>78||Math.abs(z)>78)return true;return boxes.some(b=>Math.abs(x-b.x)<b.w/2+.65&&Math.abs(z-b.z)<b.d/2+.65)}

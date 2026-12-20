@@ -341,15 +341,23 @@ export function dog(color='#543020', accessory=true) {
   // Rounded jaw and short tapered muzzle, each with a soft cream mask.
   face.tile=3;
   face.mapping=p=>[.5+p.x*1.62,.44+p.y*1.76+.47*(p.z+.55)];
-  face.oval(0,-.032,-.423,.216,.082,.211,'#a0704c',22,12);
+  const jaw=joint(skull,'Mandible',0,.027,-.278),chin=joint(jaw,'Chin',0,-.027,.278);
+  const lowerMuzzle=new Surface(3);
+  lowerMuzzle.mapping=face.mapping;
+  lowerMuzzle.oval(0,-.032,-.423,.216,.082,.211,'#a0704c',22,12);
   // The lip follows the upward curve from the chin to both corners.
   const lip=new Surface();
   lip.pipe([[-.158,.02,-.614],[-.109,.011,-.66],[-.055,.009,-.676],[0,.015,-.677],
     [.055,.009,-.676],[.109,.011,-.66],[.158,.02,-.614]],t=>.004+.005*sin(t*PI),'#321c13',7);
   lip.pipe([[0,.015,-.678],[0,.046,-.678],[0,.095,-.691]],.004,'#3b1b10',6);
   lip.attach(skull,new T.MeshLambertMaterial({vertexColors:true}),'Lips',false);
-  face.oval(0,-.025,-.516,.16,.057,.161,(x,y,z)=>tint('#b98558',ivory,clamp(.24+z*2)),22,12);
-  coat(skull,370,(u,v)=>{
+  lowerMuzzle.oval(0,-.025,-.516,.16,.057,.161,(x,y,z)=>tint('#b98558',ivory,clamp(.24+z*2)),22,12);
+  lowerMuzzle.attach(chin,baseMat,'Jaw');
+  const mouth=new Surface();
+  mouth.oval(0,.013,-.509,.158,.046,.161,'#2c1214',18,8);
+  mouth.oval(0,.029,-.559,.093,.017,.106,'#a74a56',16,8);
+  mouth.attach(chin,wetMat,'Mouth and tongue',false);
+  coat(chin,370,(u,v)=>{
     const a=PI*(u-.5),b=PI*(v*.57-.52);
     const n=V(sin(a)*cos(b),sin(b),-cos(a)*cos(b));
     const p=V(.16*n.x,-.025+.055*n.y,-.516+.161*n.z);
@@ -730,50 +738,177 @@ export function dog(color='#543020', accessory=true) {
   trunk.position.y=-.088;
   skull.scale.set(1.126,1.138,1.135);
   if(aviators)aviators.scale.copy(skull.scale);
-  for(const leg of legs){
-    leg.scale.y=.895;
-    leg.userData.foot.scale.set(1.08,1.13,1.08);
-  }
-  let progress=0,last=null,weight=0;
-  function animate(moving,t,speed=1) {
-    const dt=last===null?0:min(.085,max(0,t-last));last=t;
-    progress=(progress+dt*12.6*speed)%(2*PI);
-    weight+=(Number(moving)-weight)*(1-Math.exp(-dt*17));
-    const trot=sin(progress),quiet=sin(t*2.7),gallop=clamp((speed-1)*2.5);
-    trunk.position.y=-.088+weight*.026*(1-cos(progress*2))*.5;
-    trunk.rotation.z=.028*trot*weight+.007*quiet*(1-weight);
-    skull.rotation.x=.067+.021*quiet+.046*weight*sin(progress*2+.45);
-    skull.rotation.y=(.113*sin(t*.93)+.05*sin(t*2.25))*(1-weight)+.044*trot*weight;
-    skull.rotation.z=.043*sin(t*1.46)*(1-weight);
-    if(aviators) aviators.quaternion.copy(skull.quaternion);
-    const cycle=t%5.8, blink=max(0,1-abs(cycle-4.2)/.083);
+  // Shortened metacarpals belong in the socket space, *before* the two
+  // bone rotations. Otherwise their reach changes as the knee bends.
+  const sockets=legs.map(hip=>{
+    const p=hip.position.clone(),socket=joint(trunk,'Scapula / pelvis',p.x,p.y,p.z);
+    const {foot,bend}=hip.userData;
+    socket.scale.y=.895;socket.add(hip);hip.position.set(0,0,0);
+    foot.scale.set(1.08,1.13,1.08);
+    return {socket,rest:p,contact:false,lockX:0,lockZ:0,placed:false,x:0,z:0,lift:0,
+      thigh:Math.hypot(.418,bend),shin:Math.hypot(.408,bend),target:V()};
+  });
+  const {x:sx,y:sy,z:sz}=group.scale, tau=2*PI;
+  const bound=(x,k)=>max(-k,min(k,x));
+  const ease=(a,b,x)=>{const u=clamp((x-a)/(b-a));return u*u*(3-2*u)};
+  const frac=x=>x-Math.floor(x);
+  const inverse=new T.Quaternion(),tmp=V(),toePitch=new T.Quaternion(),axisX=V(1,0,0);
+  const prev=V(),clockShift=accessory?0:1.73;
+  let phase=0,last=null,odometer=0,lastYaw=0,load=0,roll=0,look=0,inertia=0,effort=0;
+  let walking=1,running=0;
+  function animate(moving,t,speed=1,m=null){
+    const p=group.position,yaw=group.rotation.y,cy=cos(yaw),sn=sin(yaw);
+    const reset=last===null||t<last||t===0||(m&&m.distance<odometer-.0001);
+    if(!reset&&last===t)return;
+    if(reset){
+      phase=accessory?0:.32;load=roll=look=inertia=effort=running=0;walking=1;
+      last=t;lastYaw=yaw;prev.copy(p);odometer=m?.distance??0;
+      for(const leg of sockets)leg.contact=leg.placed=false;
+    }
+    const dt=min(.25,max(0,t-last)),fast=1-Math.exp(-dt*22);
+    const dx=p.x-prev.x,dz=p.z-prev.z,da=atan2(sin(yaw-lastYaw),cos(yaw-lastYaw));
+    const pace=m?.speed??(moving?3.18*speed:0);
+    const ds=m?max(0,m.distance-odometer):pace*dt;
+    last=t;lastYaw=yaw;prev.copy(p);odometer=m?.distance??0;
+    // An idle companion can turn to face a visitor before joining the pack.
+    const turn=m?.turn||bound(da/max(.001,dt),10.4);
+    const air=m?.grounded===false,crouch=m?.crouch??0,land=m?.land??0;
+    const up=bound((m?.vy??0)/3.3,1),flight=air?ease(0,.14,m.jump):0;
+    const terrain=m?.groundHeight,base=p.y-(m?.jump??0);
+    const bark=sin(PI*(m?.bark??0))**2;
+    const moveSpeed=max(pace,.223*abs(turn));
+    // Spacing of contacts comes from the actual path covered, including a
+    // pivot in place. A shorter stance permits a suspension phase at speed.
+    load+=(ease(.03,.54,moveSpeed)-load)*fast;
+    walking+=(1-ease(1.16,1.98,moveSpeed)-walking)*fast;
+    running+=(ease(3.35,4.93,moveSpeed)-running)*(1-Math.exp(-dt*13));
+    effort+=(clamp(pace/6)-effort)*(1-Math.exp(-dt*(pace>2?1.7:.6)));
+    const stride=.23+.126*min(8,moveSpeed)+.17*ease(.08,1.45,moveSpeed)+.205*running;
+    const support=min(.69,lerp((.236+.06*running)/stride,max(.52,.236/stride),walking));
+    const path=max(ds,.223*abs(da));
+    phase=frac(phase+path/stride);
+    const u=phase*tau,beat=cos(2*u-support*tau),canter=sin(u-.54);
+    const still=(1-load)*(1-flight),q=t+clockShift;
+    const breath=sin(2.61*q+.32*sin(q)),sniff=still*ease(.48,.98,sin(q*.88-1.42))*(.85+.15*sin(q*16));
+    const compression=air&&up>0 ? .9*(1-ease(0,.098,m.jump)):crouch;
+    const push=load*(1-flight)*(1-.47*max(compression,land));
+    // Estimate a support plane across the front and back of the body.
+    // Remaining terrain error is solved separately at each paw below.
+    const floor=(x,z)=>terrain?terrain(p.x+cy*x+sn*z,p.z-sn*x+cy*z):base;
+    const lf=floor(-.094,-.23),rf=floor(.094,-.23),lh=floor(-.094,.19),rh=floor(.094,.19);
+    const grade=bound((lf+rf-lh-rh)*1.12,.32)*(1-flight);
+    const bank=bound((rf+rh-lf-lh)*2.12,.29)*(1-flight);
+    const terrainY=bound(((lf+rf+lh+rh)*.25-base)/sy,.23)*(1-flight);
+    roll+=(bound(turn*pace*.021,.235)-roll)*(1-Math.exp(-dt*12));
+    look+=(bound(turn*.058,.37)-look)*(1-Math.exp(-dt*15));
+    inertia+=(bound((m?.accel??0)*.006,.095)-inertia)*(1-Math.exp(-dt*12));
+    const pitch=grade+inertia-.043*sniff-.10*land+.068*compression+.235*up*flight-.123*canter*running*push;
+    const sway=.032*sin(u)*push+roll+bank;
+    trunk.rotation.set(pitch,.043*sin(u-.3)*(1-running)*push,sway);
+    // Keep the pivot on the spine as the dog changes pitch and roll.
+    tmp.set(0,.99,0).applyQuaternion(trunk.quaternion);
+    const drop=push*(.058+.036*beat+.041*running*beat-.023*walking);
+    trunk.position.set(-tmp.x+.022*push*sin(u),.902-tmp.y+terrainY-drop
+      -.207*compression-.219*land+.007*still*(breath-1),-tmp.z);
+    inverse.copy(trunk.quaternion).invert();
+    skull.rotation.x=.067+.023*breath-.39*sniff+.213*bark-.64*pitch-.03*load-.068*running+.04*beat*push;
+    skull.rotation.y=look+(.113*sin(q*.93)+.05*sin(q*2.25))*still-.04*push*sin(u);
+    skull.rotation.z=.043*sin(q*1.46)*still-.68*sway;
+    if(aviators)aviators.quaternion.copy(skull.quaternion);
+    jaw.rotation.x=-.41*bark-.19*effort*(.79+.21*sin(q*16));
+    const cycle=q%5.8,blink=max(0,1-abs(cycle-4.2)/.083);
     for(let i=0;i<2;i++){
       const s=i*2-1,ear=earJoints[i];
-      ear.rotation.z=-s*(.035+.034*sin(t*2+i)+weight*.063*sin(progress*2+i*.33));
-      ear.rotation.x=.02*sin(t*3+i*1.8)+weight*(.145+.152*gallop+.061*trot);
-      ear.rotation.y=s*(-.052+.075*sin(t*1.7+i*.6));
-      // The globe recedes behind the lids when blinking.
+      ear.rotation.z=-s*(.035+.034*sin(q*2+i)+push*.063*sin(u+i*.33)+.11*land);
+      ear.rotation.x=.02*sin(q*3+i*1.8)+push*(.135+.165*running+.093*sin(2*u-.78))+.15*flight+.14*land-.057*bark;
+      ear.rotation.y=s*(-.052+.075*sin(q*1.7+i*.6))-.41*look;
       eyeJoints[i].scale.y=.793*max(.077,1-.945*blink);
       eyeJoints[i].scale.z=.793*(1-.82*blink);
       eyeJoints[i].position.z=-.409+.046*blink;
     }
+    // Same-side hind paw leads the forepaw in a walk. At a trot, diagonal
+    // pairs land together. Gallop separates each pair, hind then fore.
+    const lateral=path>.00001?(cy*dx-sn*dz)/path:0;
+    const fore=path>.00001&&m?(sn*dx+cy*dz)/path:-1;
+    const yawStep=path>.00001?da/path:0;
     for(let i=0;i<4;i++){
-      const hip=legs[i],{knee,foot,hind,bend,s}=hip.userData;
-      const phase=progress+(i===0||i===3?0:PI)+gallop*s*(hind?-.52:.54);
-      const left=sin(phase),lift=max(0,cos(phase));
-      const stride=(.315+.122*gallop)*weight;
-      const tz=-left*stride,ty=-.826-(trunk.position.y+.088)+weight*(lift*(.126+.073*gallop)+.018*left*left)+.007*s*quiet*(1-weight);
-      const l1=Math.hypot(.418,bend),l2=Math.hypot(.408,bend);
-      const reach=min(l1+l2-.001,Math.hypot(ty,tz));
-      const a=atan2(tz,-ty), b=Math.acos(max(-1,min(1,(reach*reach+l1*l1-l2*l2)/(2*reach*l1))));
-      const jointAngle=a+(hind?-b:b),shankAngle=atan2(tz-sin(jointAngle)*l1,-ty-cos(jointAngle)*l1);
-      const u=atan2(bend,.418)-jointAngle, v=atan2(-bend,.408)-shankAngle;
-      hip.rotation.x=u;knee.rotation.x=v-u;foot.rotation.x=-v+weight*lift*.21;
+      const hip=legs[i],{hind,s}=hip.userData,leg=sockets[i];
+      const {rest,socket,target}=leg;
+      const offset=(i===1||i===2 ? .5:0)+(hind ? .25*walking:0)-s*.18*running;
+      const f=frac(phase-offset),swing=clamp((f-support)/(1-support));
+      const lift=sin(PI*swing)**2;
+      let stance=f<support&&push>.25&&!air;
+      const x0=rest.x*sx,z0=rest.z*sz;
+      const vx=lateral+yawStep*z0,vz=fore-yawStep*x0;
+      // Smooth recovery with matching ground velocity at both ends.
+      const sweep=(f-support*.5-swing*swing*(3-2*swing))*stride;
+      const reach=bound(sweep,.157+.032*running)*push;
+      let x=x0-bound(vx*reach,.098),z=z0-bound(vz*reach,.189);
+      // Keep the paw fixed while supporting weight. Save its world-space
+      // contact, also when the moving pivot is braking or changing heading.
+      if(stance&&leg.contact&&path<stride*.44){
+        const lx=leg.lockX-p.x,lz=leg.lockZ-p.z;
+        x=cy*lx-sn*lz;z=sn*lx+cy*lz;
+        if(abs(x-x0)>.114||abs(z-z0)>.182){
+          stance=false;
+          x=x0+bound(x-x0,.114);z=z0+bound(z-z0,.182);
+        }
+      }
+      const takeoff=ease(-.48,.93,up);
+      z=lerp(z,z0+(hind?.111*takeoff-.039:-.105+.14*takeoff),flight);
+      // A late change of lead or an abrupt stop can leave a foot planted
+      // far from its new target. Finish a short step instead of snapping.
+      let high=lift*push*(.073+.032*running-.02*walking);
+      if(!stance&&leg.contact&&!air)high=max(high,.008*push);
+      if(leg.placed&&dt<.1&&!air){
+        const spanX=x-leg.x,spanZ=z-leg.z,change=Math.hypot(spanX,spanZ);
+        const limit=dt*max(1.05,moveSpeed*1.65+abs(turn)*.23);
+        if(change>limit&&!(stance&&leg.contact)){
+          x=leg.x+spanX*limit/change;z=leg.z+spanZ*limit/change;
+          high=max(high,min(.03,(change-limit)*.58));
+        }
+        high=leg.lift+bound(high-leg.lift,dt*(1.15+moveSpeed*.29));
+      }
+      leg.placed=true;leg.x=x;leg.z=z;leg.lift=high;
+      leg.contact=stance&&high<.001;
+      if(leg.contact){
+        leg.lockX=p.x+cy*x+sn*z;leg.lockZ=p.z-sn*x+cy*z;
+      }
+      hip.userData.planted=leg.contact||(!air&&moveSpeed<.015&&load<.02&&high<.001);
+      const h=floor(x,z-.026);
+      hip.userData.pawGround=h;
+      const tuck=flight*(hind?.094-.058*takeoff:.02+.103*takeoff);
+      const y=lerp(h-p.y,0,flight)+.033+high+tuck;
+      target.set(x/sx,y/sy,z/sz).sub(trunk.position).applyQuaternion(inverse);
+      // The scapula glides against the ribcage during reach and recovery.
+      socket.position.copy(rest);
+      socket.position.z+=bound((target.z-rest.z)*(hind?.19:.295),hind?.10:.154);
+      socket.position.x+=bound((target.x-rest.x)*.22,.058);
+      target.sub(socket.position);
+      const maxLen=leg.thigh+leg.shin-.001;
+      const low=-.895*sqrt(max(.08,maxLen*maxLen-target.x**2-target.z**2));
+      if(target.y<low){
+        const bias=min(.23,low-target.y);
+        socket.position.y-=bias;target.y+=bias;
+      }
+      const ty=target.y/.895,tz=target.z;
+      const spread=atan2(target.x,-ty),down=Math.hypot(ty,target.x);
+      const len=min(maxLen,max(.08,Math.hypot(down,tz)));
+      const a=atan2(tz,down),b=Math.acos(bound((len*len+leg.thigh**2-leg.shin**2)/(2*len*leg.thigh),1));
+      const thigh=a+(hind?-b:b),shin=atan2(tz-sin(thigh)*leg.thigh,down-cos(thigh)*leg.thigh);
+      const {knee,foot,bend}=hip.userData;
+      const upper=atan2(bend,.418)-thigh,lower=atan2(-bend,.408)-shin;
+      hip.rotation.set(upper,0,spread,'ZXY');knee.rotation.x=lower-upper;
+      foot.quaternion.copy(hip.quaternion).multiply(knee.quaternion).invert().multiply(inverse);
+      const curl=-.47*lift*push*(1-swing)-.52*flight*(hind?1-takeoff:takeoff);
+      foot.quaternion.multiply(toePitch.setFromAxisAngle(axisX,curl));
     }
-    for(const {leg,sleeve} of sleeves) sleeve.quaternion.copy(leg.quaternion);
-    plume.rotation.z=.174*sin(t*4.3)+.046*sin(t*7.27)+weight*trot*.156;
-    plume.rotation.y=.294*sin(t*3.43+.51)+weight*.143*trot;
-    plume.rotation.x=.083*quiet+weight*.096*sin(progress*2);
+    for(const {leg,sleeve} of sleeves){
+      sleeve.position.copy(leg.parent.position);sleeve.quaternion.copy(leg.quaternion);
+    }
+    plume.rotation.z=.154*sin(q*4.3)+.046*sin(q*7.27)+push*sin(u-.77)*.156-.22*flight;
+    plume.rotation.y=.225*sin(q*3.43+.51)+push*.143*canter-.53*look;
+    plume.rotation.x=.083*breath+push*.117*sin(2*u-.86)+.28*flight*up+.15*land;
   }
   group.userData={legs,tail:plume,glasses,animate,originalCharacter:true};
   animate(false,0);

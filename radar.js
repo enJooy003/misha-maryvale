@@ -17,7 +17,7 @@ export function drawRadar(canvas,big,world,state,hero,target,route,bones,yaw){
     for(const a of [-32,32])rect(0,a,168,size,col);
   }
   for(const b of world.boxes){
-    if(b.w<2.5)continue;
+    if(b.w<2.5||b.d<1.6)continue;
     rect(b.x,b.z,b.w,b.d,'#6e6970');
     rect(b.x,b.z,b.w-.61,b.d-.61,'#23242e');
   }
@@ -43,6 +43,11 @@ export function drawRadar(canvas,big,world,state,hero,target,route,bones,yaw){
     c.font='bold '+(12/s)+'px Arial';c.fillStyle='#e3decc';c.textAlign='center';
     c.fillText('ПАРК',15,-15);c.fillText('MARYVALE',-18,74);
     for(const b of bones)if(!state.collected.includes(b.id))dot(b.x,b.z,3,'#ebd79f')
+  }
+  for(const body of world.carBodies||[]){
+    if(Math.abs(body.x)>80||Math.abs(body.z)>80)continue;
+    rect(body.x,body.z,body.w,body.d,'#333844');
+    rect(body.x,body.z,body.w-.45,body.d-.45,body.braking?'#ed8069':'#bdc9cb');
   }
   dot(-39,43,6,'#fb9774',true);
   dot(world.buddy.position.x,world.buddy.position.z,7,'#59e4dc');

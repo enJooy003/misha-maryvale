@@ -1,6 +1,6 @@
 import * as T from './vendor/three.js';
 
-function contact(scene) {
+function contact(scene,groundHeight) {
   const c=document.createElement('canvas'); c.width=c.height=128;
   const ctx=c.getContext('2d'), g=ctx.createRadialGradient(64,64,0,64,64,64);
   for(const [x,a] of [[0,.94],[.30,.84],[.58,.44],[.8,.12],[1,0]]) g.addColorStop(x,'rgba(14,7,10,'+a+')');
@@ -25,10 +25,11 @@ function contact(scene) {
     for(let i=0;i<4;i++){
       const leg=animal.userData.legs[i],contact=pawShadows[i];
       leg.userData.foot.getWorldPosition(point);
-      const lift=Math.max(0,point.y-ground-.039);
+      const pawGround=leg.userData.pawGround??groundHeight(point.x,point.z);
+      const lift=Math.max(0,point.y-pawGround-.039);
       contact.material.opacity=.88*Math.exp(-17*lift);
       contact.visible=contact.material.opacity>.02;
-      contact.position.set(point.x,ground+.016,point.z);
+      contact.position.set(point.x,pawGround+.016,point.z);
       contact.rotation.y=animal.rotation.y;
       contact.translateZ(-.025);
       contact.scale.set(.23+lift,1,.29+lift);
@@ -165,7 +166,7 @@ export function lightCity(scene,world,renderer,hero) {
   scene.add(sun.target);
   const edge=new T.DirectionalLight('#ffbb78',1.25);
   edge.position.set(4.5,1.6,-7.2);scene.add(edge);
-  const shade=contact(scene),friend=contact(scene);
+  const shade=contact(scene,world.groundHeight),friend=contact(scene,world.groundHeight);
   const refresh=skyline(scene,renderer.software);
   // A soft bounce on the coat keeps the ear tufts and paws readable in shadow.
   const coatLight=new T.PointLight('#ffdfaa',1.8,2.4,1.9);
@@ -211,26 +212,50 @@ export function lightCity(scene,world,renderer,hero) {
 export function followCamera(camera,world,hero){
   const aim=new T.Vector3(),eye=new T.Vector3(),ray=new T.Vector3();
   let smoothY=0,lastDistance=4,zoom=0;
+  // A camera boom collides with real traffic as well as parked vehicles.
+  // Limit the boom at the slab entry, not simply at the object's centre.
+  function clearance(list,limit){
+    const dx=ray.x||1e-10,dz=ray.z||1e-10,dy=ray.y||1e-10;
+    for(const box of list){
+      const x=box.x-aim.x,z=box.z-aim.z;
+      const w=box.w*.5+.145,d=box.d*.5+.145;
+      if(Math.abs(x)>w+limit||Math.abs(z)>d+limit)continue;
+      let start,end;
+      if(box.r){
+        const a=dx*dx+dz*dz, b=(x*dx+z*dz),h=b*b-a*(x*x+z*z-(box.r+.145)**2);
+        if(h<=0)continue;
+        const root=Math.sqrt(h);
+        start=(b-root)/a;end=(b+root)/a;
+      }else{
+        const x1=(x-w)/dx,x2=(x+w)/dx,z1=(z-d)/dz,z2=(z+d)/dz;
+        start=Math.max(Math.min(x1,x2),Math.min(z1,z2));
+        end=Math.min(Math.max(x1,x2),Math.max(z1,z2));
+      }
+      if(start>limit||end<0||start>end)continue;
+      const y1=((box.minY??0)-aim.y-.1)/dy,y2=((box.maxY??30)-aim.y+.13)/dy;
+      start=Math.max(start,Math.min(y1,y2));
+      end=Math.min(end,Math.max(y1,y2));
+      if(start>0&&start<=end&&start<limit)limit=start;
+    }
+    return limit;
+  }
   return (dt,yaw,tilt,jump,running,instant=false,photo=false)=>{
     const p=hero.position,base=world.groundHeight(p.x,p.z);
     const portrait=camera.aspect<.94;
     const ease=instant?1:1-Math.exp(-dt*10);
     smoothY+=(base-smoothY)*ease;
-    zoom+=((running?.38:0)-zoom)*(instant?1:1-Math.exp(-dt*4));
+    const pull=running?.38:0;
+    zoom+=(pull-zoom)*(instant?1:1-Math.exp(-dt*4));
+    if(Math.abs(pull-zoom)<.001)zoom=pull;
+    if(Math.abs(base-smoothY)<.0005)smoothY=base;
     const dist=photo?(portrait?Math.max(2.04,1.04/camera.aspect):2.11):(portrait?3.95:3.74)+zoom;
     const lift=photo?.506+jump:(portrait?1.28:1.268)+.65*jump;
     const v=Math.sin(tilt),h=Math.cos(tilt);
     aim.set(p.x,smoothY+lift,p.z);
     ray.set(Math.sin(yaw)*h,v,Math.cos(yaw)*h);
-    let allowed=dist;
-    for(const box of world.boxes){
-      const dx=ray.x||1e-7,dz=ray.z||1e-7;
-      const x1=(box.x-box.w/2-.17-p.x)/dx,x2=(box.x+box.w/2+.17-p.x)/dx;
-      const z1=(box.z-box.d/2-.17-p.z)/dz,z2=(box.z+box.d/2+.17-p.z)/dz;
-      const near=Math.max(Math.min(x1,x2),Math.min(z1,z2));
-      if(near>=0 && near<allowed && near<=Math.min(Math.max(x1,x2),Math.max(z1,z2)))allowed=near;
-    }
+    const allowed=clearance(world.carBodies||[],clearance(world.boxes,dist));
     lastDistance=Math.min(allowed,lastDistance+(allowed-lastDistance)*ease);
+    if(Math.abs(lastDistance-allowed)<.001)lastDistance=allowed;
     const squeeze=1-lastDistance/dist;
     aim.y-=squeeze*.64;
     eye.copy(aim).addScaledVector(ray,lastDistance);

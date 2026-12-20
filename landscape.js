@@ -270,7 +270,7 @@ function shadowMap(){
   });
 }
 
-function fallback(scene,palms,plants,trees) {
+function fallback(scene,palms,plants,trees,solid) {
   const wood=new T.MeshLambertMaterial({map:barkPattern()});wood.map.repeat.y=3;
   const green=new T.MeshLambertMaterial({map:featherMask(),vertexColors:true,side:T.DoubleSide,alphaTest:.32});
   const pole=new T.CylinderGeometry(.17,.28,1,6);
@@ -287,6 +287,7 @@ function fallback(scene,palms,plants,trees) {
   }
   const geo=leaves.finish();
   for(const [x,z,h,base=0,species] of palms){
+    solid?.('palm',x,z,.28,base,h);
     const stalk=new T.Mesh(pole,wood);stalk.position.set(x,base+h/2,z);stalk.scale.y=h;scene.add(stalk);
     const crown=new T.Mesh(geo,green);crown.position.set(x,base+h,z);crown.rotation.y=x+z;
     const w=species===1?1.24:1+Math.sin(z)*.13;
@@ -295,6 +296,7 @@ function fallback(scene,palms,plants,trees) {
   const foliage=new T.MeshLambertMaterial({map:shrubMask(false),side:T.DoubleSide,alphaTest:.32});
   const crownGeo=shrub();
   for(const [x,z,h,base] of trees){
+    solid?.('tree',x,z,.205,base,h);
     const stalk=new T.Mesh(pole,wood);stalk.position.set(x,base+h*.275,z);stalk.scale.set(.73,h*.55,.73);scene.add(stalk);
     const crown=new T.Mesh(crownGeo,foliage);crown.position.set(x,base+h*.28,z);
     crown.scale.set(h*.85,h*.66,h*.85);crown.rotation.y=z;scene.add(crown);
@@ -307,14 +309,53 @@ function fallback(scene,palms,plants,trees) {
   const bushGeometry=cross.finish(),leaf=foliage.clone(),bloom=foliage.clone();
   leaf.vertexColors=bloom.vertexColors=true;bloom.map=shrubMask(true);
   for(const [x,z,h,base=0] of plants){
+    solid?.('shrub',x,z,.62*h,base,h);
     const shrub=new T.Mesh(bushGeometry,Math.sin(x+z)>.78?bloom:leaf);
     shrub.scale.set(h,h*.93,h);shrub.position.set(x,base,z);shrub.rotation.y=x*3+z;scene.add(shrub);
   }
 }
 
-export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}={}) {
-  if(software){fallback(scene,palms,plants,trees);return}
+// A single travelling gust drives both the visible leaves and their depth
+// pass. Keep the base of each blade pinned to its stem. Only tips flutter.
+function flexible(mesh,wind,boughs){
+  const {geometry,material}=mesh;
+  const {position,uv}=geometry.attributes;
+  const flex=new Float32Array(position.count);
+  for(let i=0;i<flex.length;i++){
+    const t=boughs?Math.max(0,position.getY(i)-1.5)*.24:uv.getY(i);
+    flex[i]=t*t*(boughs?.36:1);
+  }
+  geometry.setAttribute('flex',new T.BufferAttribute(flex,1));
+  const shade=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,
+    map:material.map,alphaTest:material.alphaTest,side:T.DoubleSide});
+  mesh.customDepthMaterial=shade;
+  for(const mat of [material,shade]){
+    mat.customProgramCacheKey=()=> 'branch-gust-v1';
+    mat.onBeforeCompile=shader=>{
+      shader.uniforms.streetWind=wind;
+      shader.vertexShader='uniform vec3 streetWind;\nattribute float flex;\n'+shader.vertexShader
+        .replace('#include <begin_vertex>',`#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 tree = instanceMatrix[3].xyz;
+            mat3 axes = mat3(instanceMatrix);
+            vec3 tip = axes * position;
+            float phase = streetWind.z - dot(tree.xz,vec2(.17,.09));
+            float sway = .77 + .26*sin(phase + dot(tip.xz,vec2(.61,.43)));
+            float flutter = sin(phase*3.91 + dot(tip,vec3(3.2,1.8,2.4)));
+            vec3 gust = vec3(streetWind.x,0.,streetWind.y);
+            vec3 motion = gust * (sway+.11*flutter);
+            motion.y = (.29*flutter-.14)*abs(gust.x);
+            vec3 scale2 = vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]));
+            transformed += (motion * axes) * (.051 * flex) / scale2;
+          #endif`);
+    };
+  }
+}
+
+export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false,solid=null}={}) {
+  if(software){fallback(scene,palms,plants,trees,solid);return}
   const rand=generator(7732413), placed=new T.Object3D();
+  const wind=scene.userData.streetWind={value:new T.Vector3()};
   const mat=(map,alpha=false)=>new T.MeshLambertMaterial({
     side:T.DoubleSide, vertexColors:true, map:map||null,
     alphaTest:alpha?.33:0, alphaToCoverage:alpha, emissive:alpha?'#1a1b0e':'#070605'
@@ -330,6 +371,7 @@ export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}=
       if(tone)mesh.setColorAt(i,tone);
     }
     mesh.castShadow=shadows;mesh.receiveShadow=shadows;mesh.userData.webglOnly=true;
+    if(material.alphaTest||name==='Mesquite')flexible(mesh,wind,name==='Mesquite');
     mesh.computeBoundingSphere();scene.add(mesh);
   }
   const shade=[], trunks=[[],[]],tops=[[],[]],beds=[[],[],[],[]];
@@ -337,6 +379,7 @@ export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}=
   for(const [x,z,height,base=0,species] of palms){
     const type=species??(rand()<.3?1:0),angle=rand()*circle;
     const girth=.74+rand()*.51;
+    solid?.('palm',x,z,.29*girth*(type?1.33:1),base,height);
     trunks[type].push([x,base,z,angle,girth,height/10]);
     const lean=(type?.38:.66)*girth;
     const crownScale=(.87+rand()*.37)*(.93+height*.008);
@@ -355,6 +398,7 @@ export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}=
   for(const [x,z,h,base=0] of plants) {
     const pick=rand(),type=pick<.34?0:pick<.44?1:pick<.84?2:3;
     const span=h*(.84+rand()*.38);
+    solid?.('shrub',x,z,span*(type===0?.81:type===1?.49:.56),base,h);
     beds[type].push([x,base,z,rand()*circle,span,h]);
     shade.push([x,base+.012,z,0,span*1.55]);
   }
@@ -362,13 +406,14 @@ export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}=
     const [branch,ends]=mesquite(),treeBases=[];
     for(const [x,z,h,base] of trees){
       const angle=rand()*circle,c=Math.cos(angle),s=Math.sin(angle),size=h/5.6;
+      solid?.('tree',x,z,.21*size,base,h);
       treeBases.push([x,base,z,angle,size]);shade.push([x,base+.006,z,angle,size*4.4]);
       for(const [u,y,v,w] of ends){
         const width=w*size;
         beds[2].push([x+(u*c+v*s)*size,base+y*size,z+(-u*s+v*c)*size,rand()*circle,width*1.44,width]);
       }
     }
-    batch('Mesquite',branch,bark,treeBases);
+    batch('Mesquite',branch,bark.clone(),treeBases);
   }
   batch('Agaves',agave(),volume,beds[0]);
   batch('Prickly pear',pricklyPear(),volume,beds[1]);
