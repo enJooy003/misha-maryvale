@@ -10,19 +10,37 @@ function contact(scene) {
     transparent:true,depthWrite:false, map:texture, toneMapped:false, polygonOffset:true,polygonOffsetFactor:-2
   }));
   shade.geometry.rotateX(-Math.PI/2);shade.renderOrder=1;scene.add(shade);
+  const pawShadows=Array.from({length:4},()=>{
+    const s=new T.Mesh(shade.geometry,shade.material.clone());
+    s.renderOrder=2;
+    scene.add(s);
+    return s;
+  });
+  const point=new T.Vector3();
   return (animal,ground,jump)=>{
     shade.position.set(animal.position.x,ground+.013,animal.position.z);
     const r=1+jump*.28;
     shade.scale.set(.98*r,1,1.56*r);
-    shade.material.opacity=.92/(1+jump*2.7);shade.rotation.y=animal.rotation.y;
+    shade.material.opacity=.9/(1+jump*2.7);shade.rotation.y=animal.rotation.y;
+    for(let i=0;i<4;i++){
+      const leg=animal.userData.legs[i],contact=pawShadows[i];
+      leg.userData.foot.getWorldPosition(point);
+      const lift=Math.max(0,point.y-ground-.039);
+      contact.material.opacity=.88*Math.exp(-17*lift);
+      contact.visible=contact.material.opacity>.02;
+      contact.position.set(point.x,ground+.016,point.z);
+      contact.rotation.y=animal.rotation.y;
+      contact.translateZ(-.025);
+      contact.scale.set(.23+lift,1,.29+lift);
+    }
   };
 }
 
 
 const palettes=[
-  {sky:'#b4d7ff',ground:'#dbb9a2',sun:'#ffdfa8',edge:'#ffcd8b',fog:'#acc0e0',haze:.0096,light:1.75,key:4.85,rim:1.36,reflections:.7,dir:[-44,46,-34]},
-  {sky:'#cedafa',ground:'#c49a91',sun:'#ffc082',edge:'#ffbb78',fog:'#e6a599',haze:.0108,light:1.55,key:4.4,rim:1.25,reflections:.58,dir:[-46,31,-36]},
-  {sky:'#a9c5ff',ground:'#bc8daa',sun:'#91b8ff',edge:'#ff8750',fog:'#372951',haze:.0118,light:.87,key:1.33,rim:1.83,reflections:.34,dir:[-30,44,-45]}
+  {sky:'#abc8ff',ground:'#dba989',sun:'#ffe2b7',edge:'#ffd59b',fog:'#b4bedb',haze:.0086,light:1.41,key:5.48,rim:1.17,reflections:.94,dir:[-52,39,-41]},
+  {sky:'#b3c4f9',ground:'#be8981',sun:'#ffb36b',edge:'#ffac61',fog:'#e0a09c',haze:.0098,light:1.24,key:5.26,rim:1.5,reflections:.8,dir:[-45,24,-47]},
+  {sky:'#a9c5ff',ground:'#bc8daa',sun:'#91b8ff',edge:'#ff8750',fog:'#372951',haze:.0118,light:1.13,key:1.52,rim:1.72,reflections:.49,dir:[-30,44,-45]}
 ];
 
 // Derive daylight and night radiance from the same skyline. Silhouettes remain
@@ -69,7 +87,7 @@ function skyLight(image,index) {
 }
 
 function skyline(scene,software) {
-  const source=new Image(),skies=[];
+  const source=new Image(),street=new Image(),skies=[];
   let dome,reflections;
   function refresh(){
     if(!source.naturalWidth)return;
@@ -95,7 +113,7 @@ function skyline(scene,software) {
         void main(){
           vec3 d=normalize(skyDir);
           float longitude=atan(d.x,-d.z)*0.3183098862;
-          vec2 uv=vec2(abs(1.-abs(.5-longitude)),0.19+asin(d.y)*1.12);
+          vec2 uv=vec2(abs(1.-abs(.5-longitude)),0.147+asin(d.y)*.769);
           vec3 color=texture2D(horizon,uv).rgb;
           gl_FragColor=vec4(color,1.);
           #include <colorspace_fragment>
@@ -104,16 +122,31 @@ function skyline(scene,software) {
     }else{dome.image=image;dome.needsUpdate=true}
 
     // Low-cost image-based fill. Use the same distant sunset for reflections in glass, gold and paint.
-    const c=document.createElement('canvas');c.width=512;c.height=256;
-    const ctx=c.getContext('2d');ctx.fillStyle=['#7cbeff','#586499','#161b39'][time];ctx.fillRect(0,0,512,256);
+    const c=document.createElement('canvas');c.width=1024;c.height=512;
+    const ctx=c.getContext('2d');ctx.scale(2,2);ctx.fillStyle=['#7cbeff','#586499','#161b39'][time];ctx.fillRect(0,0,512,256);
     ctx.drawImage(image,128,49,256,98);
     ctx.save();ctx.translate(128,0);ctx.scale(-1,1);
     ctx.drawImage(image,0,49,256,98);ctx.drawImage(image,-512,49,256,98);ctx.restore();
     const ground=ctx.createLinearGradient(0,130,0,196);
     ground.addColorStop(0,'rgba(99,58,50,0)');ground.addColorStop(1,'#392b33');ctx.fillStyle=ground;ctx.fillRect(0,130,512,126);
+    if(street.naturalWidth){
+      // A matched city panorama fills the reflection belt. Fade the poles
+      // towards the sky colour where the cylindrical projection ends.
+      ctx.drawImage(street,0,24,512,164);
+      const veil=ctx.createLinearGradient(0,24,0,188);
+      const blue=['104,158,222','80,90,132','18,30,69'][time];
+      veil.addColorStop(0,'rgb('+blue+')');
+      veil.addColorStop(.38,'rgba('+blue+','+[.25,.04,.68][time]+')');
+      veil.addColorStop(.68,'rgba(24,18,24,'+[.05,.14,.56][time]+')');
+      veil.addColorStop(1,'#392b33');ctx.fillStyle=veil;ctx.fillRect(0,24,512,164);
+    }
     const env=new T.CanvasTexture(c);env.mapping=T.EquirectangularReflectionMapping;
     env.colorSpace=T.SRGBColorSpace;scene.environment=env;
     if(reflections)reflections.dispose();reflections=env;
+  }
+  if(!software){
+    street.onload=refresh;
+    street.src=new URL('./art/env.webp',import.meta.url).href;
   }
   source.onload=refresh;
   source.src=new URL('./art/horizon.webp',import.meta.url).href;
@@ -131,7 +164,7 @@ export function lightCity(scene,world,renderer,hero) {
   sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.00015;sun.shadow.normalBias=.012;
   scene.add(sun.target);
   const edge=new T.DirectionalLight('#ffbb78',1.25);
-  edge.position.set(3.5,2,-6);scene.add(edge);
+  edge.position.set(4.5,1.6,-7.2);scene.add(edge);
   const shade=contact(scene),friend=contact(scene);
   const refresh=skyline(scene,renderer.software);
   // A soft bounce on the coat keeps the ear tufts and paws readable in shadow.
@@ -142,10 +175,10 @@ export function lightCity(scene,world,renderer,hero) {
   let preset;
   function change(index,high=true){
     preset=palettes[index];
-    offset.fromArray(preset.dir);
+    offset.fromArray(preset.dir);scene.userData.sunVector=offset;
     right.crossVectors(sun.up,offset).normalize();
     up.crossVectors(offset,right).normalize();
-    coatLight.intensity=[.84,1.1,1.74][index];
+    coatLight.intensity=[1.01,1.05,2.1][index];
     coatLight.color.set(['#ffdfb1','#ffd7a1','#c4ceff'][index]);
     if(ambient){ambient.color.set(preset.sky);ambient.groundColor.set(preset.ground);ambient.intensity=preset.light}
     sun.color.set(preset.sun);sun.intensity=preset.key;edge.color.set(preset.edge);edge.intensity=preset.rim;
@@ -168,7 +201,7 @@ export function lightCity(scene,world,renderer,hero) {
     const p=hero.position,b=buddy.position;
     // Keep the solar shadow frustum close enough to resolve paws, wheels and palm fronds.
     moveSun(p);
-    coatLight.position.set(p.x-.61,p.y+1.16,p.z+.85);
+    coatLight.position.set(p.x-.64,p.y+1.13,p.z+(scene.userData.portrait?-.9:.82));
     shade(hero,world.groundHeight(p.x,p.z),jump);
     friend(buddy,world.groundHeight(b.x,b.z),0);
   }
@@ -184,8 +217,8 @@ export function followCamera(camera,world,hero){
     const ease=instant?1:1-Math.exp(-dt*10);
     smoothY+=(base-smoothY)*ease;
     zoom+=((running?.38:0)-zoom)*(instant?1:1-Math.exp(-dt*4));
-    const dist=photo?(portrait?Math.max(1.88,.97/camera.aspect):1.75):(portrait?3.48:2.86)+zoom;
-    const lift=photo?.54+jump:(portrait?1.01:1.02)+.62*jump;
+    const dist=photo?(portrait?Math.max(2.04,1.04/camera.aspect):2.11):(portrait?3.95:3.74)+zoom;
+    const lift=photo?.506+jump:(portrait?1.28:1.268)+.65*jump;
     const v=Math.sin(tilt),h=Math.cos(tilt);
     aim.set(p.x,smoothY+lift,p.z);
     ray.set(Math.sin(yaw)*h,v,Math.cos(yaw)*h);
@@ -203,7 +236,7 @@ export function followCamera(camera,world,hero){
     eye.copy(aim).addScaledVector(ray,lastDistance);
     eye.y+=squeeze*1.83;
     eye.y=Math.max(eye.y,world.groundHeight(eye.x,eye.z)+.31);
-    camera.position.copy(eye);
+    camera.position.copy(eye);camera.userData.subjectDistance=eye.distanceTo(aim);
     camera.lookAt(aim);camera.updateMatrixWorld();
   };
 }
@@ -218,7 +251,7 @@ export function showDirection(el,point,camera,hero,yaw){
   vector.set(point.x,1.2+Math.min(dist*.035,1),point.z).project(camera);
   const edge=depth<-.4||Math.abs(vector.x)>.84||vector.z>1;
   const sx=edge?(right>0?93:7):50+vector.x*50;
-  const sy=edge?42:Math.min(55,Math.max(28,50-vector.y*50-3));
+  const sy=edge?52:Math.min(55,Math.max(28,50-vector.y*50-3));
   el.style.left='clamp(35px,'+sx+'%,calc(100% - 35px))';
   el.style.top=sy+'%';
   el.dataset.side=edge?(right>0?'right':'left'):'ahead';

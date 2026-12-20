@@ -115,11 +115,44 @@ function wheelTrack(){
   }
   return textureOf(c,true);
 }
+// Uneven bitumen repairs and tar-filled gaps are at a different scale from
+// the aggregate. Place sparingly with varying dimensions and rotation.
+function roadWear(){
+  const c=canvasOf(768),g=c.getContext('2d'),rand=seeded(71);
+  g.lineJoin='round';g.lineCap='round';
+  function crack(x,y,angle,n,strength){
+    const points=[[x,y]];
+    for(let i=0;i<n;i++){
+      x+=Math.cos(angle)*8+rand()*12-6;
+      y+=Math.sin(angle)*8+rand()*12-6;
+      if(x<8||x>759||y<8||y>759)break;
+      points.push([x,y]);angle+=rand()*.36-.18;
+      if(strength>1&&rand()<.11)crack(x,y,angle+(rand()<.5?1:-1)*1.12,8+rand()*15,.72);
+    }
+    for(const [w,color,offset] of [[4.5,'#301d2114',0],[2.25,'#fbd69935',1.8],[1.55,'#1c161e9a',0]]){
+      g.lineWidth=w*strength;g.strokeStyle=color;g.beginPath();
+      points.forEach(([px,py],i)=>i?g.lineTo(px,py+offset):g.moveTo(px,py+offset));g.stroke();
+    }
+  }
+  crack(23,351,.12,115,1.35);crack(402,381,-1.62,64,1.12);
+  for(let i=0;i<78;i++){
+    const x=rand()*615+81,y=rand()*615+81,r=rand()**2*53+12;
+    const f=g.createRadialGradient(x,y,0,x,y,r);f.addColorStop(0,'rgba(40,28,30,'+(rand()*.23+.04)+')');f.addColorStop(1,'#291f1d00');
+    g.fillStyle=f;g.fillRect(x-r,y-r,2*r,2*r);
+  }
+  return textureOf(c);
+}
+function wallShade(){
+  const c=canvasOf(128),ctx=c.getContext('2d'),g=ctx.createLinearGradient(0,0,0,128);
+  for(const [p,a] of [[0,0],[.32,.08],[.68,.23],[.88,.5],[1,.93]])g.addColorStop(p,'rgba(24,16,24,'+a+')');
+  ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
+  return textureOf(c);
+}
 export function cityMaterials(software=false) {
   const surfaces={},result={},colors={road:'#424248',sidewalk:'#bfb2a3',wall:'#e0d1bc',brick:'#a5654f',earth:'#a48764'};
   for(const kind of Object.keys(colors)){
     const tex=textureOf(tile(kind),true);
-    const m=new T.MeshStandardMaterial({map:tex,vertexColors:true,roughness:kind==='road'?.87:.96});
+    const m=new T.MeshStandardMaterial({map:tex,vertexColors:true,roughness:kind==='road'?.76:.96});
     if(!software&&(kind==='road'||kind==='brick'||kind==='sidewalk')){m.bumpMap=tex;m.bumpScale=kind==='road'?.008:.012}
     m.userData.softwareColor=colors[kind];result[kind]=m;surfaces[kind]=tex;
   }
@@ -131,13 +164,11 @@ export function cityMaterials(software=false) {
   result.solid=new T.MeshStandardMaterial({roughness:.83,vertexColors:true});
   result.paint=new T.MeshStandardMaterial({roughness:.94,map:roadPaint(software),vertexColors:true,
     transparent:!software,depthWrite:software,opacity:software?1:.91});
-  result.wear=new T.MeshBasicMaterial({map:wheelTrack(),transparent:true,opacity:.47,depthWrite:false,vertexColors:true});
+  result.wear=new T.MeshBasicMaterial({map:wheelTrack(),transparent:true,opacity:.62,depthWrite:false,vertexColors:true});
+  result.repair=new T.MeshBasicMaterial({map:roadWear(),transparent:true,opacity:.86,depthWrite:false,vertexColors:true});
+  result.recess=new T.MeshBasicMaterial({map:wallShade(),transparent:true,opacity:.79,depthWrite:false,vertexColors:true});
   result.metal=new T.MeshStandardMaterial({roughness:.42,metalness:.18,vertexColors:true});
   result.lit=new T.MeshBasicMaterial({vertexColors:true,toneMapped:false});
-  result.glass=new T.MeshBasicMaterial({map:windowMap(),vertexColors:true,toneMapped:false});
-  result.glass.userData.softwareColor='#3c4851';
-  result.shop=result.glass.clone();
-  result.room=result.glass.clone();
   const shadow=canvasOf(128),ctx=shadow.getContext('2d'),fill=ctx.createRadialGradient(64,64,0,64,64,64);
   for(const [offset,alpha] of [[0,.82],[.52,.62],[.74,.34],[1,0]])fill.addColorStop(offset,'rgba(22,12,17,'+alpha+')');
   ctx.fillStyle=fill;ctx.fillRect(0,0,128,128);
@@ -147,18 +178,77 @@ export function cityMaterials(software=false) {
   g.fillStyle=h;g.fillRect(0,0,96,96);
   result.glow=new T.MeshBasicMaterial({map:textureOf(c),vertexColors:true,transparent:true,opacity:.19,
     toneMapped:false,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide});
-  const shopfront=windowMap(true),residence=windowMap(true,true);
+  result.signal=result.glow.clone();
+
+  // The same photo sheet supplies individual wall bays, metal window frames,
+  // fabric awnings and inset balcony fronts. A separate polished glass layer
+  // picks up the moving view of the street from the scene's reflection probe.
+  const cladding=windowMap();
+  result.facade=new T.MeshStandardMaterial({map:cladding,emissiveMap:cladding,emissive:'#ffbc7a',
+    emissiveIntensity:.07,vertexColors:true,roughness:.89});
+  result.pane=new T.MeshStandardMaterial({metalness:.8,roughness:.135,envMapIntensity:1.04,
+    transparent:true,opacity:.32,depthWrite:false,vertexColors:true});
+  if(!software){
+    // Use a small strip of the same neighbourhood panorama as the cars.
+    // The reflection depends on the viewer's angle so shop windows move
+    // independently of the clothing, lamps and plants visible inside.
+    const street={value:null};
+    const loader=new T.TextureLoader();
+    loader.load(new URL('./art/env.webp',import.meta.url).href,tex=>{
+      const c=canvasOf(1024,342),g=c.getContext('2d');
+      g.drawImage(tex.image,0,0,c.width,c.height);
+      street.value=textureOf(c,true);tex.dispose();
+    },undefined,()=>{});
+    result.pane.customProgramCacheKey=()=> 'shop-glass';
+    result.pane.onBeforeCompile=shader=>{
+      shader.uniforms.streetReflection=street;
+      shader.fragmentShader='uniform sampler2D streetReflection;\n'+shader.fragmentShader.replace(
+        '#include <opaque_fragment>',`
+        vec3 viewDir=normalize(vViewPosition);
+        vec3 reflectedDir=inverseTransformDirection(reflect(-viewDir,normal),viewMatrix);
+        vec2 panoUV=vec2(0.5+atan(reflectedDir.x,-reflectedDir.z)*.159155,
+          clamp(.394+reflectedDir.y*.76,.012,.98));
+        vec3 paneSky=texture2D(streetReflection,panoUV).rgb;
+        float grazing=1.-clamp(dot(viewDir,normal),0.,1.);
+        outgoingLight=outgoingLight*.38+paneSky*(.54+.42*grazing);
+        diffuseColor.a*=.77+.52*grazing;
+        #include <opaque_fragment>`);
+    };
+  }
+  const afterDark=canvasOf(1);
+  let time=0;
+  new T.TextureLoader().load(new URL('./art/fronts.webp',import.meta.url).href,atlas=>{
+    cladding.image=atlas.image;cladding.needsUpdate=true;
+    // At night only the shop interiors should emit light. Keep the opaque
+    // masonry dark and give the upper-floor apartments different intensities.
+    const c=afterDark;c.width=c.height=768;
+    const g=c.getContext('2d');g.scale(c.width/1254,c.height/1254);
+    g.fillStyle='#000';g.fillRect(0,0,1254,1254);
+    for(const [x,y,w,h,alpha] of [
+      [49,386,539,161,1],[272,542,95,67,.37],[692,320,508,205,.95],[905,522,90,66,.57],
+      [47,1025,541,153,.91],[266,1175,99,66,.34],[690,978,525,198,.88],[902,1174,93,64,.55],
+      [82,106,108,148,.42],[450,106,110,148,.68],[78,762,103,114,.39],[265,762,100,114,.58],
+      [698,706,121,176,.38],[881,716,141,175,.45],[1077,705,121,179,.27]
+    ]){
+      g.globalAlpha=alpha;
+      g.drawImage(atlas.image,x,y,w,h,x,y,w,h);
+    }
+    result.facade.emissiveMap=textureOf(c);
+    result.facade.emissiveIntensity=[.09,.33,.99][time];
+    atlas.dispose();
+  },undefined,()=>{});
   result.setTime=(index=1)=>{
+    time=index;
     const night=index===2,day=index===0;
-    result.glass.color.set(day?'#ffffff':night?'#7279bb':'#ffffff');
-    result.shop.map=night?shopfront:result.glass.map;
-    result.room.map=night?residence:result.glass.map;
     result.glow.opacity=day?0:night?.92:.17;
+    result.signal.opacity=day?.42:night?.95:.64;
+    result.pane.opacity=day?.35:night?.13:.26;
+    result.facade.emissiveIntensity=afterDark.width>1?[.09,.33,.99][time]:.07;
     result.lit.color.set(day?'#ddd7cd':night?'#fff5de':'#ffffff');
   };
   return result;
 }
-function windowMap(light=false,room=false){
+function windowMap(){
   const c=canvasOf(1024,512),g=c.getContext('2d'),rnd=seeded(11);
   const grad=g.createLinearGradient(0,0,0,512);
   for(const [offset,shade] of [[0,'#1c2633'],[.12,'#364354'],[.42,'#59718a'],[.68,'#b99176'],[.71,'#634337'],[1,'#202632']])grad.addColorStop(offset,shade);
@@ -173,27 +263,6 @@ function windowMap(light=false,room=false){
     for(let j=0;j<25;j++){const a=rnd()*Math.PI*2,r=25+rnd()*60;g.lineWidth=2+rnd()*5;g.beginPath();g.moveTo(x+10,y);g.quadraticCurveTo(x+10+Math.cos(a)*r*.6,y+Math.sin(a)*r*.5-25,x+10+Math.cos(a)*r,y+Math.sin(a)*r*.72+10);g.stroke()}
   }
   g.fillStyle='#0f121744';g.fillRect(0,0,1024,512);
-  if(light){
-    const glow=g.createLinearGradient(0,0,0,512);
-    for(const [p,color] of [[0,'#593633'],[.25,'#ffc386'],[.52,room?'#ffe9b7':'#ffc775'],[1,'#563335']])glow.addColorStop(p,color);
-    g.globalAlpha=.91;g.fillStyle=glow;g.fillRect(0,0,1024,512);g.globalAlpha=1;
-    if(room){
-      for(let x=0;x<1024;x+=18){g.fillStyle='rgba(92,45,36,'+rnd()*.28+')';g.fillRect(x,0,15,512);}
-    }else{
-      for(let i=0;i<5;i++){
-        const x=i*212+87;
-        g.fillStyle='#47222b';g.fillRect(x,0,5,85);g.fillRect(x-36,76,77,32);
-        g.fillStyle='#fff3cf';g.fillRect(x-39,108,83,9);
-      }
-      for(let y=330;y<=512;y+=80){
-        g.fillStyle='#4b2d26bc';g.fillRect(0,y,1024,9);
-        for(let x=0;x<1024;x+=28){
-          const h=21+rnd()*40;g.fillStyle=['#a4494b','#5b4438','#424545','#905d33','#896242'][Math.floor(rnd()*5)];
-          g.fillRect(x,y-h,20,h);
-        }
-      }
-    }
-  }
   for(let i=0;i<512;i+=13){g.fillStyle='#d9dbdc10';g.fillRect(0,i,1024,2)}
   g.fillStyle='#0a0a13a2';g.fillRect(0,0,1024,13);g.fillRect(0,0,7,512);
   grain(g,8);return textureOf(c,true);

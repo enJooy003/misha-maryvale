@@ -1,9 +1,9 @@
 import * as T from './vendor/three.js';
-import {dog} from './character.js?v=0.3.1';
-import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.3.1';
-import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.3.1';
-import {addLandscape} from './landscape.js?v=0.3.1';
-import {car,headlightFill} from './vehicles.js?v=0.3.1';
+import {dog} from './character.js?v=0.4.0';
+import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.4.0';
+import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.4.0';
+import {addLandscape} from './landscape.js?v=0.4.0';
+import {car,headlightFill} from './vehicles.js?v=0.4.0';
 export {T,dog};
 const mats=new Map();
 const mat=color=>{if(!mats.has(color))mats.set(color,new T.MeshStandardMaterial({color,roughness:.82}));return mats.get(color)};
@@ -38,7 +38,7 @@ function streetscape(scene,s,boxes,software){
   function palm(x,z,h,species){palms.push([x,z,h,groundHeight(x,z),species])}
   function cactus(x,z,h){plants.push([x,z,h,groundHeight(x,z)])}
   for(const row of [
-    [-7.5,23,9.1,1],[-6.3,14,11.1,0],[-7.8,6.9,7.3,1],[-6.9,-4,13.8,0],[-7.5,-11.8,9.1,1],[-6.75,-19,11.5,0],
+    [-7.5,23,10.5,0],[-6.3,14,10.6,1],[-7.8,6.9,7.3,0],[-6.9,-4,13.8,0],[-7.5,-11.8,9.1,1],[-6.75,-19,11.5,0],
     [12.35,21.6,11.8,0],[6.85,15.4,9.3,1],[8.1,5,13.2,0],[6.4,-5.7,7.2,1],[7.35,-15,12.1,0],[6.8,-23,10.4,0],
     [-7.7,42.4,10.7,1],[9.6,43.4,9.7,0],
   ])palm(...row);
@@ -60,11 +60,23 @@ function streetscape(scene,s,boxes,software){
     for(let i=0;i<6;i++)cactus(x+2*s.random()-1,z+1.6*s.random()-.8,.2+s.random()*.63);
   }
   const trees=[
-    [-7.3,12.1,5.15],[6.58,9.3,5.74],[7.3,-1.7,5.1],[-7.14,-14.5,4.87],[10.61,18.8,4.13],
+    [-7.3,12.1,4.85],[6.58,9.3,5.74],[7.3,-1.7,5.1],[-7.14,-14.5,4.87],[10.61,18.8,5.23],
     [6.9,-51,4.7],[-7.28,-48,5.3],[-7.86,49,6.1],[12.35,40.5,4.57],[-19.48,24.95,5.57],
     [-42.1,-43.1,5.93],[-24.1,-21.7,5.1],[40.88,-22.3,5.43],[23.36,-41.7,5.72],
     [-41.38,23.2,6.2],[-24,44.1,4.6],[40.01,13.3,6.08],[41.13,42.01,5.32]
   ].map(([x,z,h])=>[x,z,h,groundHeight(x,z)]);
+  // Irregular desert plantings under the sign and at the approaches to the plaza.
+  const beds=[[-11.8,24.45,5.85],[-6.76,21.75,1.35],[10.15,23.98,3.8],[7.99,13.92,1.62],
+    [13.03,39.12,3.5],[-10.8,41.08,4.92],[-6.8,-23.9,1.34],[9.96,-23.97,4.84],
+    [-6.91,45.46,1.4],[39.64,4.5,1.87],[-43.37,-18.54,2.38]];
+  for(const [x,z,width] of beds){
+    s.flat(x,.139,z,width,1.06,'#cfb397','earth',1.22);
+    s.flat(x,.143,z,width*1.41,1.8,'#ffffff','shade');
+    for(let i=0;i<Math.round(width*2.4);i++){
+      const xx=x+(s.random()-.5)*width,zz=z+s.random()*.77-.38;
+      cactus(xx,zz,.34+s.random()**1.36*1.14);
+    }
+  }
   addLandscape(scene,{palms,plants,trees,software});
   // Lamps bend over the driving lanes; signal masts and street-name blades
   // articulate the nearest junction without blocking the centre sightline.
@@ -76,11 +88,23 @@ function streetscape(scene,s,boxes,software){
     s.flat(0,.135,0,1.34,.83,'#ffffff','shade');
     if(signal){
       s.box(1.64,height-.18,0,3.8,.097,.097,metal);
-      s.box(3.21,height-.89,0,.52,1.33,.25,'#363435');
+      s.box(3.21,height-.89,0,.52,1.33,.25,'#302f2b');
       s.box(3.21,height-.89,.153,.39,1.21,.1,'#383633');
+      s.box(3.21,height-.89,-.153,.39,1.21,.1,'#383633');
+      s.box(.02,4.64,.01,.238,.117,.23,'#817259');
+      s.box(.02,5.56,.01,.238,.104,.23,'#817259');
       for(const q of [-1,1])for(let i=0;i<3;i++){
-        const color=i===0?'#ec5d35':i===1?'#593d20':'#183327';
-        s.box(3.21,height-.51-.386*i,.222*q,.25,.24,.046,color,'lit');s.box(3.21,height-.35-.386*i,.247*q,.36,.076,.24,'#252526');
+        const color=i===0?'#f33119':i===1?'#402e1e':'#163029',cy=height-.51-.386*i;
+        const ring=(a,r,d)=>[3.21+q*Math.cos(a)*r,cy+Math.sin(a)*r,q*d];
+        if(software)s.box(3.21,cy,.222*q,.25,.24,.046,color,'lit');
+        else for(let j=0;j<12;j++){
+          const a=Math.PI*j/6,b=Math.PI*(j+1)/6;
+          s.quad('metal',ring(a,.154,.208),ring(b,.154,.208),ring(b,.123,.229),ring(a,.123,.229),'#2d2927');
+          s.quad('lit',ring(a,.121,.23),ring(b,.121,.23),ring(b,.05,.246),ring(a,.05,.246),color);
+          s.quad('lit',ring(a,.05,.246),ring(b,.05,.246),ring(b,0,.248),ring(a,0,.248),i===0?'#ff8b57':color);
+          if(j<6)s.quad('metal',ring(a,.154,.208),ring(a,.145,.422),ring(b,.145,.422),ring(b,.154,.208),'#303332');
+        }
+        if(i===0&&q===1)s.face(3.21,cy,.269,.84,.83,'#ff4322','signal');
       }
       s.box(.61,3.92,.1,2.02,.405,.1,'#3f5040');s.sign(.61,3.92,.158,1.98,.396,signArt('67th Ave','#22534d','#e9eee2',1));
     }else{

@@ -50,6 +50,71 @@ function antialias(frame,w,h) {
   }
 }
 
+// Orthographic light projection onto a 192 m square around Maryvale.
+// It only changes when changing the time of day. Buildings, poles, benches,
+// billboard supports and vegetation share the same soft ground shadow.
+const shadowSize=2048, units=shadowSize/192;
+function castShadows(scene,time) {
+  const size=shadowSize,mid=size/2,mask=new Uint8Array(size*size);
+  const sx=[52/39,45/24,30/44][time],sz=[41/39,47/24,45/44][time];
+  for(const mesh of scene.children) {
+    if(!mesh.isMesh||mesh.userData.webglOnly||!mesh.visible) continue;
+    const tree=mesh.material.isMeshLambertMaterial;
+    if(!tree&&!(mesh.name.startsWith('Maryvale')&&mesh.castShadow)) continue;
+    const geo=mesh.geometry,idx=geo.index?.array,p=geo.attributes.position.array,m=mesh.matrixWorld.elements;
+    const xs=new Float32Array(p.length/3),ys=new Float32Array(p.length/3);
+    const strength=tree&&mesh.material.alphaTest?138:255;
+    for(let i=0,k=0;i<p.length;i+=3,k++) {
+      const x=p[i],y=p[i+1],z=p[i+2];
+      const lift=m[1]*x+m[5]*y+m[9]*z+m[13];
+      xs[k]=mid+units*(m[0]*x+m[4]*y+m[8]*z+m[12]+sx*lift);
+      ys[k]=mid+units*(m[2]*x+m[6]*y+m[10]*z+m[14]+sz*lift);
+    }
+    const count=idx?idx.length:xs.length;
+    for(let i=0;i<count;i+=3) {
+      let a=idx?idx[i]:i,b=idx?idx[i+1]:i+1,c=idx?idx[i+2]:i+2;
+      if(ys[a]>ys[b]){const k=a;a=b;b=k}
+      if(ys[b]>ys[c]){const k=b;b=c;c=k}
+      if(ys[a]>ys[b]){const k=a;a=b;b=k}
+      const ab=(xs[b]-xs[a])/(ys[b]-ys[a]),bc=(xs[c]-xs[b])/(ys[c]-ys[b]),ac=(xs[c]-xs[a])/(ys[c]-ys[a]);
+      for(let y=Math.max(0,Math.ceil(ys[a]));y<size&&y<ys[c];y++) {
+        const u=xs[a]+(y-ys[a])*ac,v=y<ys[b]?xs[a]+(y-ys[a])*ab:xs[b]+(y-ys[b])*bc;
+        const lo=Math.max(0,Math.ceil(Math.min(u,v))),hi=Math.min(size,Math.ceil(Math.max(u,v)));
+        for(let x=y*size+lo,end=y*size+hi;x<end;x++) mask[x]=Math.max(mask[x],strength);
+      }
+    }
+  }
+  const tmp=new Uint8Array(mask.length);
+  for(let i=1;i<mask.length-1;i++) tmp[i]=(mask[i-1]+mask[i]*2+mask[i+1])>>2;
+  for(let i=size;i<mask.length-size;i++) mask[i]=(tmp[i-size]+tmp[i]*2+tmp[i+size])>>2;
+  return mask;
+}
+
+// Separate the background from the hero before drawing the fine hair. This
+// prevents light pavement bleeding across the dog's silhouette in portraits.
+function focusStreet(frame,depth,scratch,w,h,portrait) {
+  const radius=portrait?Math.max(2,Math.round(h/480)):1;
+  for(let pass=0;pass<(portrait?2:1);pass++) {
+    const s=pass?1:radius;
+    const row=s*w;
+    for(let y=s;y<h-s;y++) {
+      for(let i=y*w+s,end=i+w-s*2;i<end;i++) {
+        const a=mix(frame[i-s-row],frame[i+s-row],128);
+        const b=mix(frame[i-s+row],frame[i+s+row],128);
+        const corners=mix(a,b,128);
+        const sides=mix(mix(frame[i-s],frame[i+s],128),mix(frame[i-row],frame[i+row],128),128);
+        scratch[i]=mix(corners,sides,128);
+      }
+    }
+    for(let y=s;y<h-s;y++) {
+      for(let i=y*w+s,end=i+w-s*2;i<end;i++) {
+        const weight=portrait?clamp(1.22-depth[i]*2.65)*237:clamp(1-depth[i]*10)*103;
+        if(weight>0)frame[i]=mix(frame[i],scratch[i],weight|0);
+      }
+    }
+  }
+}
+
 export class SoftwareRenderer {
   constructor(canvas) {
     this.domElement=canvas;
@@ -90,7 +155,7 @@ export class SoftwareRenderer {
     this.depth=new Float32Array(w*h);
     this.street=new Uint32Array(w*h);
     this.streetDepth=new Float32Array(w*h);
-    this.cachedView.identity();
+    this.cachedView.identity();this.lastMoving=false;this.slow=false;
     this.skyKey='';
   }
 
@@ -135,7 +200,7 @@ export class SoftwareRenderer {
   background(camera,image) {
     const {w,h,sky}=this,m=camera.matrixWorld.elements,p=camera.projectionMatrix.elements;
     const map=this.pixels(image);
-    const key=[this.time,p[0],p[5],m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10]].map(x=>x.toFixed(5)).join(',');
+    const key=[this.time,w,h,p[0],p[5],m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10]].map(x=>x.toFixed(5)).join(',');
     if(this.skyMap!==map || this.skyKey!==key) {
       this.skyMap=map;this.skyKey=key;
       if(!map) {
@@ -154,7 +219,7 @@ export class SoftwareRenderer {
             const x=m[0]*px+m[4]*py-m[8],y=m[1]*px+m[5]*py-m[9],z=m[2]*px+m[6]*py-m[10];
             const u=Math.abs(.5+Math.atan2(x,-z)/Math.PI);
             next[col*2]=(u>1?2-u:u)*(map.w-1);
-            next[col*2+1]=clamp(.81-1.12*Math.asin(y/Math.sqrt(1+px*px+py*py)))*(map.h-1);
+            next[col*2+1]=clamp(.853-.769*Math.asin(y/Math.sqrt(1+px*px+py*py)))*(map.h-1);
           }
           if(top>=0) for(let y=top;y<Math.min(top+step,h);y++) {
             const t=(y-top)/step;
@@ -179,13 +244,18 @@ export class SoftwareRenderer {
     this.frustum.setFromProjectionMatrix(this.vp);
     this.near=camera.near;
     this.eye=camera.matrixWorld.elements;
+    this.lens=camera.projectionMatrix.elements;
+    const misha=scene.children.find(o=>o.userData.originalCharacter&&o.name==='Misha');
+    this.portrait=scene.userData.portrait??!!(misha&&camera.position.distanceToSquared(misha.position)<5.2);
     this.time=scene.userData.timeOfDay??1;
     this.fog=atmospheres[this.time].fog;
     // Keep an opaque street layer when the camera is stationary. Cars, dogs,
     // pick-ups and translucent shadows still run the depth test every frame.
     const sky=scene.userData.horizonImage;
     const moving=!this.cachedView.equals(this.vp);
-    let changed=moving||this.cachedTime!==this.time||this.cachedSky!==sky;
+    const fast=moving&&this.lastMoving&&this.slow;
+    this.lastMoving=moving;
+    let changed=moving||this.refine||this.cachedPortrait!==this.portrait||this.cachedTime!==this.time||this.cachedSky!==sky;
     this.floors.length=this.translucent.length=this.moving.length=this.decals.length=0;
     let count=0;
     scene.traverseVisible(mesh=>{
@@ -194,13 +264,15 @@ export class SoftwareRenderer {
         const fur=mesh.userData.softwareFur;
         if(fur===undefined) return;
         // The finest hair is subpixel except in close portraits.
-        if(!fur && (this.quality==='light' ||
+        if(!fur && (fast || this.quality==='light' ||
            camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld))>4.5)) return;
       }
       const mat=mesh.material;
       if(!mat?.color || !mat.visible || mat.opacity<.01 || !this.frustum.intersectsObject(mesh)) return;
-      if(mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||mesh.userData.sign
-                || mat.isMeshLambertMaterial)) {
+      // Traffic pauses in the studio, so the lens can blur the vehicles too.
+      if((this.portrait&&mesh.name.startsWith('vehicle-')) ||
+         (mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||
+             mesh.userData.sign||mat.isMeshLambertMaterial))) {
         const map=mat.map?.image;
         let state=this.staticState.get(mesh);
         if(!state) {
@@ -217,6 +289,11 @@ export class SoftwareRenderer {
     });
     if(changed||this.staticMeshes.length!==count) {
       this.staticMeshes.length=count;
+      if(!this.shade||this.cachedTime!==this.time) this.shade=castShadows(scene,this.time);
+      const start=performance.now(),w=this.w,h=this.h;
+      if(fast) {
+        this.w=Math.ceil(w*.5);this.h=Math.ceil(h*.5);
+      }
       this.background(camera,sky);
       this.depth.fill(0);
       for(const mesh of this.staticMeshes) {
@@ -226,15 +303,68 @@ export class SoftwareRenderer {
       }
       for(let i=this.floors.length-1;i>=0;i--) this.draw(this.floors[i]);
       for(const mesh of this.decals) this.draw(mesh);
-      this.street.set(this.frame);this.streetDepth.set(this.depth);
+      if(fast) {
+        // A slow CPU can shade the moving background at a lower density.
+        // Reconstruct half-steps with linear filtering. Actors still use the
+        // full canvas, and every pixel is rerendered as soon as motion stops.
+        const rw=this.w,rh=this.h,src=this.street,frame=this.frame,z=this.depth;
+        src.set(frame.subarray(0,rw*rh));
+        for(let y=h-1;y>=0;y--) {
+          const k=(y>>>1)*rw,offset=(y&1)&&k+rw<rw*rh?rw:0;
+          let next=src[k+rw-1];
+          for(let x=rw-1;x>=0;x--) {
+            const j=k+x,i=y*w+2*x;
+            const a=offset?mix(src[j],src[j+offset],128):src[j];
+            if(2*x+1<w){frame[i+1]=mix(a,next,128);z[i+1]=z[j]}
+            frame[i]=a;z[i]=z[j];next=a;
+          }
+        }
+        this.w=w;this.h=h;
+      } else {
+        if(this.quality!=='light')focusStreet(this.frame,this.depth,this.street,w,h,this.portrait);
+        this.street.set(this.frame);this.streetDepth.set(this.depth);
+        if(moving&&this.cachedSky===sky)this.slow=performance.now()-start>42;
+      }
+      this.refine=!!fast;this.cachedPortrait=this.portrait;
       this.cachedView.copy(this.vp);this.cachedTime=this.time;this.cachedSky=sky;
     } else {
       this.frame.set(this.street);this.depth.set(this.streetDepth);
     }
+    for(const dog of scene.children) if(dog.visible&&dog.userData.originalCharacter)this.dogShadow(dog);
     for(const mesh of this.moving) this.draw(mesh);
     for(const mesh of this.translucent) this.draw(mesh);
-    if(this.quality!=='light') antialias(this.frame,this.w,this.h);
+    if(!fast&&this.quality!=='light') antialias(this.frame,this.w,this.h);
     this.ctx.putImageData(this.image,0,0);
+  }
+
+  // Project broad body volumes along the same sun direction as the city. The
+  // existing paw contact texture stays underneath on cloudy and night presets.
+  dogShadow(dog) {
+    const p=dog.position,eye=this.eye;
+    const dx=p.x-eye[12],dz=p.z-eye[14];
+    if(dx*dx+dz*dz>170) return;
+    if(!this.blob) {
+      const c=document.createElement('canvas');c.width=c.height=128;
+      const ctx=c.getContext('2d'),g=ctx.createRadialGradient(64,64,0,64,64,64);
+      g.addColorStop(0,'rgba(9,8,19,.78)');g.addColorStop(.55,'rgba(11,10,24,.63)');
+      g.addColorStop(.82,'rgba(12,10,24,.26)');g.addColorStop(1,'rgba(12,10,24,0)');
+      ctx.fillStyle=g;ctx.fillRect(0,0,128,128);
+      this.blob=new T.Mesh(new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+        new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false}));
+    }
+    const b=this.blob,angle=dog.rotation.y;
+    const sx=[52/39,45/24,30/44][this.time],sz=[41/39,47/24,45/44][this.time];
+    const curb=Math.min(Math.abs(p.x)-5.5,Math.abs(Math.abs(p.x)-32)-6,Math.abs(Math.abs(p.z)-32)-6);
+    const y=.016+.12*clamp(curb*7.08);
+    const inShade=this.shade[(shadowSize/2+p.x*units|0)+(shadowSize/2+p.z*units|0)*shadowSize]/255;
+    b.material.opacity=(this.time===2?.18:.61)*(1-inShade*.72);
+    for(let i=0;i<2;i++) {
+      const lift=p.y-y+(i?.81:.39),z=i?-.31:.02;
+      b.position.set(p.x+sx*lift+Math.sin(angle)*z,y,p.z+sz*lift+Math.cos(angle)*z);
+      b.scale.set(i?.76:.84,1,i?.82:1.28);
+      b.rotation.y=angle;
+      b.updateMatrixWorld();this.draw(b);
+    }
   }
 
   draw(mesh) {
@@ -251,6 +381,9 @@ export class SoftwareRenderer {
     this.side=mat.side;
     this.additive=mat.blending===T.AdditiveBlending;
     this.smooth=!!mesh.userData.sign;
+    this.emission=this.time>0&&mat.emissiveMap&&mat.emissiveMap!==map?
+      this.pixels(mat.emissiveMap.image):null;
+    this.emissionGain=mat.emissiveIntensity||0;
     this.cutout=mat.alphaTest;
     this.flat=!!mesh.userData.floor&&this.write&&this.wrapS&&this.wrapT;
     // A close ground texture is repeatedly magnified in the lower half of
@@ -264,9 +397,13 @@ export class SoftwareRenderer {
       tex.close={w,h,rgba:new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)};
     }
     const color=!tex&&(map||!c)&&mat.userData.softwareColor ? this.tint.set(mat.userData.softwareColor) : mat.color;
+    const brightness=Math.max(1,color.r,color.g,color.b);
+    const tintGain=brightness>1?Math.pow(brightness,.455):1;
     const rgba=c&&attrs.color.itemSize===4;
     const lit=n&&!mat.isMeshBasicMaterial;
     const fur=mesh.userData.softwareFur!==undefined;
+    const coat=fur||brightness>1;
+    const glossy=lit && mat.roughness<.4;
     const eye=this.eye,time=this.time;
     while(verts.length<attrs.position.count) verts.push(vertex());
     for(let i=0,j=0;i<attrs.position.count;i++,j+=3) {
@@ -282,7 +419,9 @@ export class SoftwareRenderer {
       }
       const k=rgba?i*4:j;
       a.opacity=rgba?c[k+3]:1;
-      let r=channel(color.r*(c?c[k]:1)),g=channel(color.g*(c?c[k+1]:1)),b=channel(color.b*(c?c[k+2]:1));
+      let r=channel(color.r*(c?c[k]:1)/brightness)*tintGain;
+      let g=channel(color.g*(c?c[k+1]:1)/brightness)*tintGain;
+      let b=channel(color.b*(c?c[k+2]:1)/brightness)*tintGain;
       if(lit) {
         const nx=n[j],ny=n[j+1],nz=n[j+2];
         const wx=nm[0]*nx+nm[3]*ny+nm[6]*nz,wy=nm[1]*nx+nm[4]*ny+nm[7]*nz,wz=nm[2]*nx+nm[5]*ny+nm[8]*nz;
@@ -306,10 +445,17 @@ export class SoftwareRenderer {
           g*=.76+.15*sky+sun*.48;
           b*=.86+.15*sky+sun*.19;
         }
-        if(fur) {
+        if(coat||glossy) {
           const rim=1-Math.abs((wx*eye[8]+wy*eye[9]+wz*eye[10])*inv);
-          const glow=rim*rim*(.25+sun);
-          r+=(time===0?91:112)*glow;g+=67*glow;b+=(time===0?48:29)*glow;
+          const glow=rim*rim*(.28+sun);
+          if(coat) {
+            const light=glow*(fur?1.38:.48);
+            r+=128*light+7;g+=87*light+4;b+=(time===0?63:36)*light+1;
+          } else {
+            // Clearcoat and eyes reflect a cool sky above the warm horizon.
+            const sheen=rim*rim*rim*63+clamp(sky)*clamp(sky)*18;
+            r+=sheen;g+=sheen*.98;b+=sheen*1.14;
+          }
         }
       } else if(time===2 && !mat.transparent) {
         r*=1.22;g*=.99;b*=.8;
@@ -362,6 +508,9 @@ export class SoftwareRenderer {
     const qx=bx*(b.q-a.q)+cx*(c.q-a.q),qy=by*(b.q-a.q)+cy*(c.q-a.q);
     const map=this.tex,pix=this.image.data,depth=this.depth,haze=this.fog;
     const flat=map&&this.flat&&Math.abs(qx)<1e-10;
+    const emission=this.emission;
+    const eye=this.eye,pm=this.lens,shadow=this.shade;
+    const sunLoss=this.time===2?.18:this.time===1?.49:.47;
     // UV footprint in pixels falls with the cube of reciprocal depth. One
     // mip level per scanline is enough for the boulevard's horizontal planes.
     const footprint=map && map.levels.length>1 ? map.w*map.h*a.q*b.q*c.q*
@@ -395,13 +544,20 @@ export class SoftwareRenderer {
         const rr=r*gain,gg=g*gain,bb=blue*gain,fr=haze[0]*fog,fg=haze[1]*fog,fb=haze[2]*fog;
         const stepU=ux*d,stepV=vx*d;
         const samples=tex.close||tex;
+        const px=(2*(lo+.5)/w-1)/pm[0],py=(1-2*(y+.5)/h)/pm[5];
+        let mx=shadowSize*.5+units*(eye[12]+(px*eye[0]+py*eye[4]-eye[8])*d);
+        let mz=shadowSize*.5+units*(eye[14]+(px*eye[2]+py*eye[6]-eye[10])*d);
+        const mxStep=2*units*d*eye[0]/(w*pm[0]),mzStep=2*units*d*eye[2]/(w*pm[0]);
         let s=(rowU+ux*dx)*d,t=(rowV+vx*dx)*d;
-        for(let i=y*w+lo,end=y*w+hi;i<end;i++,s+=stepU,t+=stepV) {
+        for(let i=y*w+lo,end=y*w+hi;i<end;i++,s+=stepU,t+=stepV,mx+=mxStep,mz+=mzStep) {
           if(q<=depth[i])continue;
           const u=s-Math.floor(s),v=t-Math.floor(t);
           const rgb=samples.rgba[(u*samples.w|0)+(v*samples.h|0)*samples.w];
           const k=i*4;
-          pix[k]=(rgb&255)*rr+fr;pix[k+1]=((rgb>>>8)&255)*gg+fg;pix[k+2]=((rgb>>>16)&255)*bb+fb;
+          const shade=(shadow[(mx|0)+(mz|0)*shadowSize]||0)*(sunLoss/255);
+          pix[k]=(rgb&255)*rr*(1-shade)+fr;
+          pix[k+1]=((rgb>>>8)&255)*gg*(1-shade*.92)+fg;
+          pix[k+2]=((rgb>>>16)&255)*bb*(1-shade*.68)+fb;
           depth[i]=q;
         }
         continue;
@@ -423,6 +579,12 @@ export class SoftwareRenderer {
             alpha*=tex.data[j+3]/255;
             if(alpha<=.005 || alpha<this.cutout) continue;
             red*=tex.data[j]/255;green*=tex.data[j+1]/255;bl*=tex.data[j+2]/255;
+          }
+          if(emission){
+            const j=((tx*(emission.w-1)|0)+(ty*(emission.h-1)|0)*emission.w)*4;
+            red+=emission.data[j]*this.emissionGain;
+            green+=emission.data[j+1]*this.emissionGain*.81;
+            bl+=emission.data[j+2]*this.emissionGain*.54;
           }
         }
         if(d>10) {

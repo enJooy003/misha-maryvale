@@ -137,10 +137,10 @@ function palmTop(date) {
     const turn=dry?.95:date?.88+rand()*.65:.57+rand()*.64;
     const length=dry?1.3+rand()*1.1:(date?3.3:2.55)*(.83+rand()*.33)*(.75+.25*Math.sin(Math.PI*fraction));
     const stem=date?.135:.4;
-    const spread=(date?.49:.84)*(.87+rand()*.29)*(dry?.56:1);
+    const spread=(date?.49:.79)*(.87+rand()*.29)*(dry?.62:1);
     const roll=rand()*1.1-.55, lean=rand()*.33-.165;
     const color=dry?tint('#97704b',.56+rand()*.6):
-      tint(['#617635','#758542','#547034','#61763f','#849245'][i%5],(.8+rand()*.42)*(1.26-fraction*.48));
+      tint(['#7b803e','#9e994c','#4d692f','#61642e','#929249'][i%5],(.71+rand()*.63)*(1.36-fraction*.66));
     const baseHeight=dry?-.26-rand()*.28:.22-fraction*.4;
     function axis(t) {
       const theta=startAngle-turn*t;
@@ -157,7 +157,7 @@ function palmTop(date) {
       const dx=offset*Math.cos(roll)+lean*v*v;
       const y=h+offset*Math.sin(roll)-Math.abs(side)*(.17+.18*v);
       const tip=r+side*lean*v*.7;
-      const light=.63+v*.64+.09*(1-Math.abs(side));
+      const light=.52+v*.72+.16*(1-Math.abs(side));
       return [s*tip+c*dx,y,c*tip-s*dx,color.clone().multiplyScalar(light)];
     });
   }
@@ -210,11 +210,12 @@ function shrubMask(flowers) {
       const tx=x+Math.sin(theta)*len, ty=y-Math.cos(theta)*len;
       stroke(g,'#6e5633',w,[x,y],[tx,ty]);
       if(depth<3){
-        for(let i=0;i<8;i++){
-          const px=tx+(rand()-.5)*34,py=ty+(rand()-.5)*22;
-          const radius=rand()*11+5;
-          g.fillStyle=['#50612d','#5b7430','#828840','#84914a','#5b733c','#415529'][Math.floor(rand()*6)];
-          g.beginPath();g.ellipse(px,py,radius,radius*.45,theta+(rand()-.5)*2.5,0,circle);g.fill();
+        for(let i=0;i<16;i++){
+          const px=tx+(rand()-.5)*46,py=ty+(rand()-.5)*36;
+          const radius=rand()*7+3;
+          g.fillStyle=['#3c5122','#485621','#909339','#9b9d55','#617037','#394421'][Math.floor(rand()*6)];
+          g.beginPath();g.ellipse(px,py,radius,radius*.5,theta+(rand()-.5)*2.5,0,circle);g.fill();
+          if(rand()<.15)stroke(g,'#ffe2959c',.75,[px-radius*.52,py],[px+radius*.42,py-2]);
         }
         if(flowers&&rand()<.26&&depth===0){
           for(let i=0;i<12;i++){
@@ -235,7 +236,8 @@ function shrub() {
     const a=i*Math.PI/4;
     b.grid(2,2,(u,v)=>{
       const dx=(u-.5)*1.23;
-      return [Math.cos(a)*dx+Math.sin(a)*v*.14,v*1.12,-Math.sin(a)*dx+Math.cos(a)*v*.14,tint('#ffffff',.42+.59*v)];
+      const rise=v*(1.12+Math.sin(a*7)*.15);
+      return [Math.cos(a)*dx+Math.sin(a)*v*.14,rise,-Math.sin(a)*dx+Math.cos(a)*v*.14,tint('#ffffff',.22+1.23*v*v)];
     });
   }
   return b.finish();
@@ -271,8 +273,6 @@ function shadowMap(){
 function fallback(scene,palms,plants,trees) {
   const wood=new T.MeshLambertMaterial({map:barkPattern()});wood.map.repeat.y=3;
   const green=new T.MeshLambertMaterial({map:featherMask(),vertexColors:true,side:T.DoubleSide,alphaTest:.32});
-  const gray=new T.MeshLambertMaterial({color:'#516533',side:T.DoubleSide});
-  const gold=new T.MeshLambertMaterial({color:'#858a46',side:T.DoubleSide});
   const pole=new T.CylinderGeometry(.17,.28,1,6);
   // A single mesh for each canopy. The same feather silhouette and bark are
   // shared with WebGL, but each bent leaf only needs four triangles.
@@ -285,7 +285,7 @@ function fallback(scene,palms,plants,trees) {
       return [r*s+c*dx,h*v-v*v*.87+dx*Math.sin(i)*.56,r*c-s*dx,tint(shade,.68+v*.91)];
     });
   }
-  const geo=leaves.finish(),bush=new T.IcosahedronGeometry(.63,0);
+  const geo=leaves.finish();
   for(const [x,z,h,base=0,species] of palms){
     const stalk=new T.Mesh(pole,wood);stalk.position.set(x,base+h/2,z);stalk.scale.y=h;scene.add(stalk);
     const crown=new T.Mesh(geo,green);crown.position.set(x,base+h,z);crown.rotation.y=x+z;
@@ -299,8 +299,16 @@ function fallback(scene,palms,plants,trees) {
     const crown=new T.Mesh(crownGeo,foliage);crown.position.set(x,base+h*.28,z);
     crown.scale.set(h*.85,h*.66,h*.85);crown.rotation.y=z;scene.add(crown);
   }
+  const cross=new Batch();
+  for(let i=0;i<3;i++){
+    const a=i*Math.PI/3;
+    cross.grid(1,1,(u,v)=>[Math.cos(a)*(u-.5)*1.44,v,-Math.sin(a)*(u-.5)*1.44,tint('#ffffff',.24+v*.85)]);
+  }
+  const bushGeometry=cross.finish(),leaf=foliage.clone(),bloom=foliage.clone();
+  leaf.vertexColors=bloom.vertexColors=true;bloom.map=shrubMask(true);
   for(const [x,z,h,base=0] of plants){
-    const shrub=new T.Mesh(bush,x%2?gray:gold);shrub.scale.set(h,h*.79,h);shrub.position.set(x,base+h*.4,z);scene.add(shrub);
+    const shrub=new T.Mesh(bushGeometry,Math.sin(x+z)>.78?bloom:leaf);
+    shrub.scale.set(h,h*.93,h);shrub.position.set(x,base,z);shrub.rotation.y=x*3+z;scene.add(shrub);
   }
 }
 
@@ -367,6 +375,6 @@ export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}=
   const foliage=shrub();
   if(beds[2].length)batch('Creosote',foliage,mat(shrubMask(false),true),beds[2]);
   if(beds[3].length)batch('Bougainvillea',foliage,mat(shrubMask(true),true),beds[3]);
-  const groundShade=new T.MeshBasicMaterial({map:shadowMap(),transparent:true,opacity:.81,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const groundShade=new T.MeshBasicMaterial({map:shadowMap(),transparent:true,opacity:.92,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   batch('Ground contact',new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),groundShade,shade,false);
 }

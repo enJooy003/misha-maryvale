@@ -1,13 +1,14 @@
-import {T,makeWorld,dog,foods,bones,racePoints} from './world.js?v=0.3.1';
-import {lightCity,followCamera,showDirection} from './cinema.js?v=0.3.1';
-import {drawRadar} from './radar.js?v=0.3.1';
-import {createGraphics} from './graphics.js?v=0.3.1';
+import {T,makeWorld,dog,foods,bones,racePoints} from './world.js?v=0.4.0';
+import {lightCity,followCamera,showDirection} from './cinema.js?v=0.4.0';
+import {drawRadar} from './radar.js?v=0.4.0';
+import {createGraphics} from './graphics.js?v=0.4.0';
 import {fresh,restore,collect,interact,checkpoint,tickRace,blocked} from './core.js';
 const $=id=>document.getElementById(id),KEY='misha-maryvale-v1';let state=fresh(),storageOK=true;try{state=restore(localStorage.getItem(KEY))}catch{storageOK=false}
 const graphics=createGraphics($('world')),{renderer}=graphics;
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(49,innerWidth/innerHeight,.04,280),world=makeWorld(scene,{software:!!renderer.software}),misha=dog();scene.add(misha);misha.position.set(state.x,0,state.z);if(blocked(state.x,state.z,world.boxes)){state.x=0;state.z=40;misha.position.set(0,0,40)}
+scene.userData.portrait=false;
 const lighting=lightCity(scene,world,renderer,misha),follow=followCamera(camera,world,misha);
-let portrait=false,savedAngle=0,savedTilt=0,playing=false,paused=false,elapsed=0,last=performance.now(),yaw=0,camTilt=.018,jumpY=0,velocityY=0,stamina=100,barkTime=0,sound=false,audio=null,moveX=0,moveY=0,sprinting=false,saveTimer=0,hudTimer=0,toastTimer=0,context='',modalKind='',quality='high';const keys=new Set(),joystick={id:null,cx:0,cy:0},look={id:null,x:0,y:0};
+let portrait=false,savedAngle=0,savedTilt=0,playing=false,paused=false,elapsed=0,last=performance.now(),yaw=0,camTilt=-.091,jumpY=0,velocityY=0,stamina=100,barkTime=0,sound=false,audio=null,moveX=0,moveY=0,sprinting=false,saveTimer=0,hudTimer=0,toastTimer=0,context='',modalKind='',quality='high';const keys=new Set(),joystick={id:null,cx:0,cy:0},look={id:null,x:0,y:0};
 const mission=[
   ['Начало','Собери еду у закусочной.'],
   ['Первые друзья','Познакомься с Луной у парка.'],
@@ -45,13 +46,13 @@ function keepCameraClear(){
 }
 function togglePhoto(){
   if(!playing||paused)return;
-  resetInput();portrait=!portrait;
+  resetInput();portrait=!portrait;scene.userData.portrait=portrait;
   $('hud').hidden=portrait;$('exit-photo').hidden=!portrait;$('studio').hidden=!portrait;
   if(portrait){
     savedAngle=yaw;savedTilt=camTilt;
-    yaw=misha.rotation.y+Math.PI-.42;camTilt=.038;
+    yaw=misha.rotation.y+Math.PI-.506;camTilt=.015;
   }else{yaw=savedAngle;camTilt=savedTilt;sync()}
-  follow(0,yaw,camTilt,jumpY,false,true,portrait);
+  updateLens();follow(0,yaw,camTilt,jumpY,false,true,portrait);
 }
 $('photo').onclick=$('exit-photo').onclick=togglePhoto;
 function save(){state.x=misha.position.x;state.z=misha.position.z;try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true}catch{if(storageOK)toast('Не удалось сохранить прогресс. Игра продолжится в этой вкладке.');storageOK=false}}
@@ -59,9 +60,9 @@ function toast(text){$('toast').textContent=text;$('toast').classList.add('show'
 function beep(freq=440,duration=.13){if(!sound||!audio)return;try{const o=audio.createOscillator(),g=audio.createGain();o.connect(g);g.connect(audio.destination);o.type='triangle';o.frequency.setValueAtTime(freq,audio.currentTime);o.frequency.exponentialRampToValueAtTime(freq*.65,audio.currentTime+duration);g.gain.setValueAtTime(.06,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+duration);o.start();o.stop(audio.currentTime+duration)}catch{}}
 function target(){if(state.stage===0)return foods.find(f=>!state.collected.includes(f.id));if(state.stage===1)return{x:39,z:18};if(state.stage===2)return state.race?racePoints[state.race.next]:{x:30,z:38};if(state.stage===3)return{x:-39,z:38};return bones.find(f=>!state.collected.includes(f.id))||{x:-39,z:38}}
 function resetInput(){keys.clear();moveX=moveY=0;sprinting=false;joystick.id=null;look.id=null;$('stick').style.transform='';$('run').classList.remove('held')}
-function openModal(kind){if(!playing)return;paused=true;resetInput();modalKind=kind;$('modal-actions').replaceChildren();$('modal-eyebrow').textContent='CHIHUAHUA GANG / MARYVALE';if(kind==='map'){$('modal-title').textContent='Твой район';$('modal-content').innerHTML='<canvas id="bigmap" width="1200" height="1020" aria-label="Карта района и текущая цель"></canvas><div class="map-legend"><span>▲ Миша</span><span><b>◆</b> Твоя цель</span><span><span style="color:#59e4dc">●</span> Луна</span><span><span style="color:#fb9774">◆</span> Убежище</span></div>';drawMap($('bigmap'),true);addModalButton('Вернуться в город',closeModal)}else if(kind==='reset'){$('modal-title').textContent='Начать заново?';$('modal-content').innerHTML='<p>Миссии, найденные косточки и дом в этом браузере будут сброшены.</p>';addModalButton('Сохранить мою игру',closeModal);addModalButton('Начать с начала',()=>{state=fresh();misha.position.set(0,0,40);yaw=0;camTilt=.018;misha.rotation.y=0;jumpY=velocityY=0;world.buddy.position.set(39,0,18);closeModal();save();sync();toast('Новая история. Найди еду у закусочной.');})}else{
+function openModal(kind){if(!playing)return;paused=true;resetInput();modalKind=kind;$('modal-actions').replaceChildren();$('modal-eyebrow').textContent='CHIHUAHUA GANG / MARYVALE';if(kind==='map'){$('modal-title').textContent='Твой район';$('modal-content').innerHTML='<canvas id="bigmap" width="1200" height="1020" aria-label="Карта района и текущая цель"></canvas><div class="map-legend"><span>▲ Миша</span><span><b>◆</b> Твоя цель</span><span><span style="color:#59e4dc">●</span> Луна</span><span><span style="color:#fb9774">◆</span> Убежище</span></div>';drawMap($('bigmap'),true);addModalButton('Вернуться в город',closeModal)}else if(kind==='reset'){$('modal-title').textContent='Начать заново?';$('modal-content').innerHTML='<p>Миссии, найденные косточки и дом в этом браузере будут сброшены.</p>';addModalButton('Сохранить мою игру',closeModal);addModalButton('Начать с начала',()=>{state=fresh();misha.position.set(0,0,40);yaw=0;camTilt=-.091;misha.rotation.y=0;jumpY=velocityY=0;world.buddy.position.set(39,0,18);closeModal();save();sync();toast('Новая история. Найди еду у закусочной.');})}else{
     $('modal-title').textContent='Пауза';
-    $('modal-eyebrow').textContent='MARYVALE / 0.3.1';
+    $('modal-eyebrow').textContent='MARYVALE / 0.4.0';
     $('modal-content').innerHTML=`
       <div class="quality-caption">Графика</div>
       <div id="quality-picker" role="group" aria-label="Качество графики">
@@ -122,7 +123,7 @@ $('joystick').addEventListener('pointerdown',e=>{if(paused||joystick.id!==null)r
 function stickMove(e){if(e.pointerId!==joystick.id)return;const dx=e.clientX-joystick.cx,dy=e.clientY-joystick.cy,length=Math.hypot(dx,dy),limit=joystick.radius,k=length>limit?limit/length:1;moveX=dx*k/limit;moveY=dy*k/limit;$('stick').style.transform=`translate(${dx*k}px,${dy*k}px)`}
 $('joystick').addEventListener('pointermove',stickMove);for(const event of ['pointerup','pointercancel','lostpointercapture'])$('joystick').addEventListener(event,e=>{if(e.pointerId===joystick.id){joystick.id=null;moveX=moveY=0;$('stick').style.transform=''}});
 $('run').onpointerdown=e=>{e.preventDefault();if(paused)return;sprinting=true;$('run').classList.add('held');$('run').setPointerCapture(e.pointerId)};for(const event of ['pointerup','pointercancel','lostpointercapture'])$('run').addEventListener(event,()=>{sprinting=false;$('run').classList.remove('held')});
-$('world').onpointerdown=e=>{if(!playing||paused||look.id!==null)return;look.id=e.pointerId;look.x=e.clientX;look.y=e.clientY;$('world').setPointerCapture(e.pointerId)};$('world').onpointermove=e=>{if(e.pointerId!==look.id)return;yaw-=(e.clientX-look.x)*.006;camTilt=T.MathUtils.clamp(camTilt+(e.clientY-look.y)*.004,portrait?-.12:-.085,1.04);look.x=e.clientX;look.y=e.clientY};for(const event of ['pointerup','pointercancel','lostpointercapture'])$('world').addEventListener(event,e=>{if(e.pointerId===look.id)look.id=null});
+$('world').onpointerdown=e=>{if(!playing||paused||look.id!==null)return;look.id=e.pointerId;look.x=e.clientX;look.y=e.clientY;$('world').setPointerCapture(e.pointerId)};$('world').onpointermove=e=>{if(e.pointerId!==look.id)return;yaw-=(e.clientX-look.x)*.006;camTilt=T.MathUtils.clamp(camTilt+(e.clientY-look.y)*.004,portrait?-.12:-.16,1.04);look.x=e.clientX;look.y=e.clientY};for(const event of ['pointerup','pointercancel','lostpointercapture'])$('world').addEventListener(event,e=>{if(e.pointerId===look.id)look.id=null});
 window.addEventListener('keydown',e=>{if(!playing)return;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)&&!paused)e.preventDefault();
 if(e.code==='KeyP'&&!e.repeat){togglePhoto();return}
 if(portrait){if(e.code==='Escape'&&!e.repeat)togglePhoto();return}
@@ -167,7 +168,12 @@ function frame(now){
 function resize(){
   graphics.resize(quality,innerWidth,innerHeight);
   if($('resolution'))$('resolution').textContent=graphics.describe();
-  camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<.94?55:52;camera.updateProjectionMatrix();
+  updateLens();
+}
+function updateLens(){
+  camera.aspect=innerWidth/Math.max(1,innerHeight);
+  camera.fov=portrait?(camera.aspect<.94?49:43):(camera.aspect<.94?54:49);
+  camera.updateProjectionMatrix();
 }
 window.addEventListener('resize',resize);$('world').addEventListener('webglcontextlost',e=>{e.preventDefault();save();$('fatal-text').textContent='Графика была приостановлена. Прогресс сохранён, если браузер разрешил сохранение. Обнови страницу.';$('fatal').hidden=false});
 resize();sync();
