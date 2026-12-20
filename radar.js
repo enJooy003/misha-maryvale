@@ -1,8 +1,8 @@
 // North is -Z. Rotate the small map with the camera; keep the larger street plan north-up.
 export function drawRadar(canvas,big,world,state,hero,target,route,bones,yaw){
-  const c=canvas.getContext('2d'),w=canvas.width,h=canvas.height,s=big?h/172:w/81;
+  const c=canvas.getContext('2d'),w=big?600:360,h=big?510:360,s=big?h/172:w/81;
   const x=big?0:hero.position.x,z=big?0:hero.position.z;
-  c.save();c.fillStyle='#191b28';c.fillRect(0,0,w,h);
+  c.save();c.scale(canvas.width/w,canvas.height/h);c.fillStyle='#191b28';c.fillRect(0,0,w,h);
   c.translate(w/2,h/2);if(!big)c.rotate(yaw);
   c.scale(s,s);c.translate(-x,-z);
   const rect=(x,z,a,b,color)=>{c.fillStyle=color;c.fillRect(x-a/2,z-b/2,a,b)};
@@ -55,7 +55,7 @@ export function drawRadar(canvas,big,world,state,hero,target,route,bones,yaw){
   c.beginPath();c.moveTo(0,-16);c.lineTo(10,11);c.lineTo(0,6);c.lineTo(-10,11);c.closePath();
   c.fillStyle='#fffee4';c.lineWidth=5;c.strokeStyle='#11131d';c.lineJoin='round';c.stroke();c.fill();
   c.restore();
-  c.save();c.font='bold '+(big?15:23)+'px Arial';c.textAlign='center';c.textBaseline='middle';
+  c.save();c.scale(canvas.width/w,canvas.height/h);c.font='bold '+(big?15:23)+'px Arial';c.textAlign='center';c.textBaseline='middle';
   const nx=big?22:w/2+Math.sin(yaw)*(w/2-22),ny=big?22:h/2-Math.cos(yaw)*(h/2-22);
   c.fillStyle='#13131b';c.beginPath();c.arc(nx,ny,big?15:18,0,2*Math.PI);c.fill();
   c.fillStyle='#fff5dc';c.fillText('N',nx,ny);c.restore();

@@ -6,7 +6,7 @@ const garage = new Map(), paints = new Map();
 const dark = '#111720', chrome = '#bbcad0', rubber = '#18191d';
 const materials = {
   trim: new T.MeshStandardMaterial({vertexColors:true, roughness:.49, metalness:.18}),
-  glass: new T.MeshStandardMaterial({vertexColors:true, roughness:.16, metalness:.29}),
+  glass: new T.MeshStandardMaterial({vertexColors:true, roughness:.12, metalness:.36, envMapIntensity:1.28}),
   lights: new T.MeshBasicMaterial({vertexColors:true, toneMapped:false}),
   shade: new T.MeshBasicMaterial({vertexColors:true, transparent:true, depthWrite:false})
 };
@@ -202,10 +202,53 @@ function build(kind, low) {
   }
   return meshes;
 }
-export function car(color='#adbac4',variant=0,software=false){
+// The light housings, soft halos and reflected light on the asphalt move as a unit.
+// Shared geometry and one additive draw per visible car, only after sunset.
+const lightGeometry=new Map();
+export const headlightFill=new T.MeshBasicMaterial({
+  transparent:true,blending:T.AdditiveBlending,vertexColors:true,
+  depthWrite:false,toneMapped:false,visible:false,side:T.DoubleSide
+});
+function addHeadlights(parent,kind){
+  if(!headlightFill.map){
+    const c=document.createElement('canvas');c.width=c.height=128;
+    const g=c.getContext('2d'),glow=g.createRadialGradient(64,64,0,64,64,64);
+    for(const [p,a] of [[0,1],[.08,.97],[.17,.54],[.32,.19],[.62,.043],[1,0]])
+      glow.addColorStop(p,'rgba(255,255,255,'+a+')');
+    g.fillStyle=glow;g.fillRect(0,0,128,128);
+    headlightFill.map=new T.CanvasTexture(c);
+  }
+  if(!lightGeometry.has(kind)){
+    const pos=[],uv=[],colors=[],indices=[];
+    function quad(x,y,z,halfWidth,radius,floor,color,intensity){
+      const offset=pos.length/3,ink=new T.Color(color).multiplyScalar(intensity);
+      for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+        pos.push(x+halfWidth*i,y+(floor?0:j*radius),z+(floor?j*radius:0));
+        uv.push((i+1)/2,(j+1)/2);colors.push(ink.r,ink.g,ink.b);
+      }
+      indices.push(offset,offset+1,offset+2,offset+2,offset+3,offset);
+    }
+    const lift=kind===1?.08:kind===2?-.035:0,back=kind===2?2.23:2.33;
+    for(const side of [-1,1]){
+      quad(.588*side,.694+lift,-2.36,.98,.62,false,'#fff2d6',.91);
+      quad(.63*side,.788+lift,back+.08,.82,.43,false,'#ff4328',.8);
+      quad(.66*side,.026,-4.76,1.31,5.25,true,'#ffe8b7',.23);
+      quad(.64*side,.026,back+.8,.89,2.1,true,'#ff3725',.19);
+    }
+    const geo=new T.BufferGeometry();
+    geo.setIndex(indices);geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    lightGeometry.set(kind,geo);
+  }
+  const lamp=new T.Mesh(lightGeometry.get(kind),headlightFill);
+  lamp.name='vehicle-lamps';lamp.renderOrder=2;
+  parent.add(lamp);
+}
+export function car(color='#adbac4',variant=0,software=false,moving=false){
   const key=(variant%3)+(software?3:0), g=new T.Group();
   if(!garage.has(key))garage.set(key,build(variant%3,software));
-  if(!paints.has(color))paints.set(color,new T.MeshStandardMaterial({color,vertexColors:true,roughness:.27,metalness:.26}));
+  if(!paints.has(color))paints.set(color,new T.MeshStandardMaterial({color,vertexColors:true,roughness:.23,metalness:.33,envMapIntensity:1.16}));
   for(const {type,geo} of garage.get(key)){
     let mat=type==='paint'?paints.get(color):materials[type];
     if(software&&type!=='paint'){
@@ -214,5 +257,6 @@ export function car(color='#adbac4',variant=0,software=false){
     const mesh=new T.Mesh(geo,mat);mesh.name='vehicle-'+type;
     mesh.castShadow=type==='paint'||type==='glass';mesh.receiveShadow=type!=='shade';g.add(mesh);
   }
+  if(moving)addHeadlights(g,variant%3);
   return g;
 }

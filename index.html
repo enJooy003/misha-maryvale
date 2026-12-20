@@ -1,4 +1,4 @@
-<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#182831"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="description" content="История чихуахуа Миши. Исследуй Maryvale, найди друзей и свой первый дом."><title>CHIHUAHUA GANG · История Миши</title><link rel="preload" as="image" href="art/cover.webp"><link rel="preload" as="image" href="art/horizon.webp"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.3.0"></head><body>
+<!doctype html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#182831"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="description" content="История чихуахуа Миши. Исследуй Maryvale, найди друзей и свой первый дом."><title>CHIHUAHUA GANG · История Миши</title><link rel="preload" as="image" href="art/cover.webp"><link rel="preload" as="image" href="art/horizon.webp"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=0.3.1"></head><body>
 
 <canvas id="world" aria-label="Трёхмерный город Мэривейл"></canvas>
 <div class="vignette"></div>
@@ -25,7 +25,7 @@
     <button id="pause" aria-label="Пауза"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5V19M16 5V19" stroke-width="4"/></svg></button>
   </header>
   <div id="waypoint" hidden><i></i><b id="distance"></b></div>
-  <button id="map-button" aria-label="Открыть карту Мэривейла"><canvas id="minimap" width="360" height="360"></canvas></button>
+  <button id="map-button" aria-label="Открыть карту Мэривейла"><canvas id="minimap" width="480" height="480"></canvas></button>
   <div id="toast" role="status" aria-live="polite"></div><div id="race-timer" hidden></div>
   <div id="touch-controls">
     <div id="joystick" role="group" aria-label="Управление движением"><div id="stick"></div></div>
@@ -48,7 +48,4 @@
 <button id="exit-photo" hidden aria-label="Вернуться к игре"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
 <dialog id="dialog"><div class="modal-head"><span class="eyebrow" id="modal-eyebrow">MARYVALE</span><button id="close-modal" aria-label="Закрыть">✕</button></div><h2 id="modal-title">Пауза</h2><div id="modal-content"></div><div id="modal-actions"></div></dialog>
 <div id="fatal" hidden><h2>Не удалось открыть 3D-город</h2><p id="fatal-text">Открой игру в Safari и обнови страницу.</p><button onclick="location.reload()">Попробовать снова</button></div>
-<script type="module" src="game.js?v=0.3.0"></script><script>window.addEventListener('error',function(e){if(e.message&&document.querySelector('#start').disabled){document.querySelector('#fatal').hidden=false;document.querySelector('#fatal-text').textContent='Не удалось загрузить игру. Обнови страницу или открой ссылку в Safari.'}});</script></body></html>
-
-
-
+<script type="module" src="game.js?v=0.3.1"></script><script>window.addEventListener('error',function(e){if(e.message&&document.querySelector('#start').disabled){document.querySelector('#fatal').hidden=false;document.querySelector('#fatal-text').textContent='Не удалось загрузить игру. Обнови страницу или открой ссылку в Safari.'}});</script></body></html>

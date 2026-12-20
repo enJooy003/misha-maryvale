@@ -1,14 +1,13 @@
-import {T,makeWorld,dog,foods,bones,racePoints} from './world.js?v=0.3.0';
-import {lightCity,followCamera,showDirection} from './cinema.js?v=0.3.0';
-import {drawRadar} from './radar.js?v=0.3.0';
-import {SoftwareRenderer} from './software-renderer.js?v=0.3.0';
+import {T,makeWorld,dog,foods,bones,racePoints} from './world.js?v=0.3.1';
+import {lightCity,followCamera,showDirection} from './cinema.js?v=0.3.1';
+import {drawRadar} from './radar.js?v=0.3.1';
+import {createGraphics} from './graphics.js?v=0.3.1';
 import {fresh,restore,collect,interact,checkpoint,tickRace,blocked} from './core.js';
 const $=id=>document.getElementById(id),KEY='misha-maryvale-v1';let state=fresh(),storageOK=true;try{state=restore(localStorage.getItem(KEY))}catch{storageOK=false}
-let renderer;try{renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true,powerPreference:'high-performance'});}catch(e){renderer=new SoftwareRenderer($('world'))}
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.06;
+const graphics=createGraphics($('world')),{renderer}=graphics;
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(49,innerWidth/innerHeight,.04,280),world=makeWorld(scene,{software:!!renderer.software}),misha=dog();scene.add(misha);misha.position.set(state.x,0,state.z);if(blocked(state.x,state.z,world.boxes)){state.x=0;state.z=40;misha.position.set(0,0,40)}
 const lighting=lightCity(scene,world,renderer,misha),follow=followCamera(camera,world,misha);
-let portrait=false,savedAngle=0,savedTilt=0,playing=false,paused=false,elapsed=0,last=performance.now(),yaw=0,camTilt=.018,jumpY=0,velocityY=0,stamina=100,barkTime=0,sound=false,audio=null,moveX=0,moveY=0,sprinting=false,saveTimer=0,hudTimer=0,toastTimer=0,context='',modalKind='',quality=true;const keys=new Set(),joystick={id:null,cx:0,cy:0},look={id:null,x:0,y:0};
+let portrait=false,savedAngle=0,savedTilt=0,playing=false,paused=false,elapsed=0,last=performance.now(),yaw=0,camTilt=.018,jumpY=0,velocityY=0,stamina=100,barkTime=0,sound=false,audio=null,moveX=0,moveY=0,sprinting=false,saveTimer=0,hudTimer=0,toastTimer=0,context='',modalKind='',quality='high';const keys=new Set(),joystick={id:null,cx:0,cy:0},look={id:null,x:0,y:0};
 const mission=[
   ['Начало','Собери еду у закусочной.'],
   ['Первые друзья','Познакомься с Луной у парка.'],
@@ -21,13 +20,14 @@ let day=0,wear=false;
 try{
   const prefs=JSON.parse(localStorage.getItem(preferences));
   if([0,1,2].includes(prefs?.day))day=prefs.day;
-  wear=prefs?.wear===true;quality=prefs?.quality!==false;
+  wear=prefs?.wear===true;
+  if(['high','balanced','light'].includes(prefs?.definition))quality=prefs.definition;
 }catch{}
 function rememberStyle(){
-  try{localStorage.setItem(preferences,JSON.stringify({day,wear,quality}))}catch{}
+  try{localStorage.setItem(preferences,JSON.stringify({day,wear,definition:quality}))}catch{}
 }
 function applyStyle(){
-  lighting.change(day,quality);renderer.shadowMap.enabled=quality;
+  renderer.shadowMap.enabled=quality!=='light';lighting.change(day,renderer.shadowMap.enabled);
   if(misha.userData.glasses)misha.userData.glasses.visible=wear;
   $('outfit').setAttribute('aria-pressed',String(wear));
   for(let i=0;i<3;i++)$('time'+i).setAttribute('aria-pressed',String(day===i));
@@ -59,8 +59,42 @@ function toast(text){$('toast').textContent=text;$('toast').classList.add('show'
 function beep(freq=440,duration=.13){if(!sound||!audio)return;try{const o=audio.createOscillator(),g=audio.createGain();o.connect(g);g.connect(audio.destination);o.type='triangle';o.frequency.setValueAtTime(freq,audio.currentTime);o.frequency.exponentialRampToValueAtTime(freq*.65,audio.currentTime+duration);g.gain.setValueAtTime(.06,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+duration);o.start();o.stop(audio.currentTime+duration)}catch{}}
 function target(){if(state.stage===0)return foods.find(f=>!state.collected.includes(f.id));if(state.stage===1)return{x:39,z:18};if(state.stage===2)return state.race?racePoints[state.race.next]:{x:30,z:38};if(state.stage===3)return{x:-39,z:38};return bones.find(f=>!state.collected.includes(f.id))||{x:-39,z:38}}
 function resetInput(){keys.clear();moveX=moveY=0;sprinting=false;joystick.id=null;look.id=null;$('stick').style.transform='';$('run').classList.remove('held')}
-function openModal(kind){if(!playing)return;paused=true;resetInput();modalKind=kind;$('modal-actions').replaceChildren();$('modal-eyebrow').textContent='CHIHUAHUA GANG / MARYVALE';if(kind==='map'){$('modal-title').textContent='Твой район';$('modal-content').innerHTML='<canvas id="bigmap" width="600" height="510" aria-label="Карта района и текущая цель"></canvas><div class="map-legend"><span>▲ Миша</span><span><b>◆</b> Твоя цель</span><span><span style="color:#59e4dc">●</span> Луна</span><span><span style="color:#fb9774">◆</span> Убежище</span></div>';drawMap($('bigmap'),true);addModalButton('Вернуться в город',closeModal)}else if(kind==='reset'){$('modal-title').textContent='Начать заново?';$('modal-content').innerHTML='<p>Миссии, найденные косточки и дом в этом браузере будут сброшены.</p>';addModalButton('Сохранить мою игру',closeModal);addModalButton('Начать с начала',()=>{state=fresh();misha.position.set(0,0,40);yaw=0;camTilt=.018;misha.rotation.y=0;jumpY=velocityY=0;world.buddy.position.set(39,0,18);closeModal();save();sync();toast('Новая история. Найди еду у закусочной.');})}else{$('modal-title').textContent='Город подождёт';$('modal-content').innerHTML=`<p>Ты — Миша, шоколадный чихуахуа. Следуй за золотой меткой, заводи друзей и найди свой дом. Кнопка камеры открывает фоторежим, где можно сменить время суток и примерить очки с цепочкой.</p><div class="help-grid"><div><b>Левый палец</b>Джойстик — движение.<br>WASD или стрелки — на клавиатуре.</div><div><b>Правый палец</b>Проведи по свободной части экрана, чтобы повернуть камеру.</div><div><b>Бег и прыжок</b>Удерживай «Бег» / Shift.<br>«Прыжок» / пробел.</div><div><b>Общение и действия</b>«Гав!» / E — лай.<br>Кнопка действия появится у цели.</div></div><p>Золотые косточки · <b>${state.bones} / 12</b>. ${storageOK?'Прогресс сохраняется в этом браузере автоматически.':'Сохранение недоступно. Не закрывай вкладку, чтобы не потерять прогресс.'}</p>`;addModalButton('Продолжить',closeModal);addModalButton(quality?'Высокая графика':'Лёгкая графика',()=>{quality=!quality;renderer.shadowMap.enabled=quality;
-  lighting.change(day,quality);rememberStyle();resize();renderer.render(scene,camera);openModal('pause')});addModalButton('Начать заново',()=>openModal('reset'))}if(!$('dialog').open)$('dialog').showModal()}
+function openModal(kind){if(!playing)return;paused=true;resetInput();modalKind=kind;$('modal-actions').replaceChildren();$('modal-eyebrow').textContent='CHIHUAHUA GANG / MARYVALE';if(kind==='map'){$('modal-title').textContent='Твой район';$('modal-content').innerHTML='<canvas id="bigmap" width="1200" height="1020" aria-label="Карта района и текущая цель"></canvas><div class="map-legend"><span>▲ Миша</span><span><b>◆</b> Твоя цель</span><span><span style="color:#59e4dc">●</span> Луна</span><span><span style="color:#fb9774">◆</span> Убежище</span></div>';drawMap($('bigmap'),true);addModalButton('Вернуться в город',closeModal)}else if(kind==='reset'){$('modal-title').textContent='Начать заново?';$('modal-content').innerHTML='<p>Миссии, найденные косточки и дом в этом браузере будут сброшены.</p>';addModalButton('Сохранить мою игру',closeModal);addModalButton('Начать с начала',()=>{state=fresh();misha.position.set(0,0,40);yaw=0;camTilt=.018;misha.rotation.y=0;jumpY=velocityY=0;world.buddy.position.set(39,0,18);closeModal();save();sync();toast('Новая история. Найди еду у закусочной.');})}else{
+    $('modal-title').textContent='Пауза';
+    $('modal-eyebrow').textContent='MARYVALE / 0.3.1';
+    $('modal-content').innerHTML=`
+      <div class="quality-caption">Графика</div>
+      <div id="quality-picker" role="group" aria-label="Качество графики">
+        <button id="quality-high">Максимум</button>
+        <button id="quality-balanced">Баланс</button>
+        <button id="quality-light">Лёгкая</button>
+      </div>
+      <div id="resolution" aria-live="polite"></div>
+      <details class="instructions"><summary>Как играть</summary>
+        <div class="help-grid">
+          <div><b>Движение</b>Слева джойстик. На клавиатуре — WASD или стрелки.</div>
+          <div><b>Камера</b>Веди пальцем по экрану справа. В фоторежиме можно менять свет и образ.</div>
+          <div><b>Бег и прыжок</b>Удерживай «Бег» или Shift. Для прыжка нажми «Прыжок» или пробел.</div>
+          <div><b>Действия</b>Иди к золотой метке. Нажми «Гав!» или E. У цели появится кнопка действия.</div>
+        </div>
+      </details>
+      <p>Золотые косточки · <b>${state.bones} / 12</b><br>${storageOK?'Прогресс сохраняется автоматически.':'Сохранение недоступно. Не закрывай вкладку.'}</p>`;
+    for(const mode of ['high','balanced','light']){
+      const button=$('quality-'+mode);
+      button.setAttribute('aria-pressed',String(mode===quality));
+      button.onclick=()=>{
+        if(quality===mode)return;
+        $('quality-'+quality).setAttribute('aria-pressed','false');
+        quality=mode;button.setAttribute('aria-pressed','true');
+        applyStyle();resize();rememberStyle();graphics.render(scene,camera);
+      };
+    }
+    $('resolution').textContent=graphics.describe();
+    addModalButton('Продолжить',closeModal);
+    addModalButton('Начать заново',()=>openModal('reset'));
+  }
+  if(!$('dialog').open)$('dialog').showModal()
+}
 function addModalButton(text,fn){const b=document.createElement('button');b.textContent=text;b.addEventListener('click',fn);$('modal-actions').append(b)}
 function closeModal(){$('dialog').close();paused=false;modalKind='';resetInput();last=performance.now()}
 $('close-modal').onclick=closeModal;$('dialog').addEventListener('cancel',e=>{e.preventDefault();closeModal()});$('pause').onclick=()=>openModal('pause');$('map-button').onclick=()=>openModal('map');
@@ -79,7 +113,7 @@ $('start').onclick=()=>{
   playing=true;$('hud').hidden=false;
   yaw=0;sync();last=performance.now();
   follow(0,yaw,camTilt,0,false,true);update(0);drawMap($('minimap'));
-  renderer.render(scene,camera);$('intro').hidden=true;
+  graphics.render(scene,camera);$('intro').hidden=true;
   if(!storageOK)toast('Сохранение недоступно. Прогресс останется только в этой вкладке.');
   save();$('start').disabled=false;
   }));
@@ -127,12 +161,12 @@ showDirection($('waypoint'),context?null:target(),camera,misha,yaw);
 hudTimer+=dt;if(hudTimer>.12){drawMap($('minimap'));hudTimer=0}saveTimer+=dt;if(saveTimer>3){save();saveTimer=0}}
 function frame(now){
   const dt=Math.max(0,Math.min((now-last)/1000,.065));last=now;
-  if(playing&&!paused&&!document.hidden){update(dt);renderer.render(scene,camera)}
+  if(playing&&!paused&&!document.hidden){update(dt);graphics.render(scene,camera)}
   requestAnimationFrame(frame);
 }
 function resize(){
-  const ratio=Math.min(devicePixelRatio,quality?2:1,Math.sqrt((quality?2440000:940000)/(innerWidth*innerHeight)));
-  renderer.setPixelRatio(ratio);renderer.setSize(innerWidth,innerHeight,false);
+  graphics.resize(quality,innerWidth,innerHeight);
+  if($('resolution'))$('resolution').textContent=graphics.describe();
   camera.aspect=innerWidth/innerHeight;camera.fov=camera.aspect<.94?55:52;camera.updateProjectionMatrix();
 }
 window.addEventListener('resize',resize);$('world').addEventListener('webglcontextlost',e=>{e.preventDefault();save();$('fatal-text').textContent='Графика была приостановлена. Прогресс сохранён, если браузер разрешил сохранение. Обнови страницу.';$('fatal').hidden=false});

@@ -1,5 +1,5 @@
 import * as T from './vendor/three.js';
-import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.3.0';
+import {printMaterial,signArt,welcomeArt} from './materials.js?v=0.3.1';
 
 // Each surface family is issued in one draw. UVs are dimensioned in metres so
 // adjacent buildings, sidewalks and strips of asphalt keep the same texel scale.
@@ -53,6 +53,8 @@ export class Streets {
       geo.setAttribute('color',new T.Float32BufferAttribute(batch.color,3));geo.setIndex(batch.index);geo.computeVertexNormals();geo.computeBoundingSphere();
       const mesh=new T.Mesh(geo,this.mats[key]);mesh.name='Maryvale • '+key;
       mesh.castShadow=['wall','brick','solid','metal'].includes(key);mesh.receiveShadow=key!=='shade'&&key!=='lit';
+      if(key==='wear')mesh.renderOrder=-2;
+      if(key==='paint')mesh.renderOrder=-1;
       if(key==='shade')mesh.renderOrder=1;if(['road','sidewalk','earth'].includes(key))mesh.userData.floor=true;
       this.scene.add(mesh);
     }
@@ -67,32 +69,39 @@ export function groundHeight(x,z) {
 }
 export function avenues(s) {
   s.set(0,0);
-  s.flat(0,0,0,180,180,'#ece8e6','road',4.5);
+  s.flat(0,0,0,180,180,'#f3f1ef','road',2.45);
   for(const [x0,x1] of plotsX)for(const [z0,z1] of plotsZ) {
     const w=x1-x0,d=z1-z0,x=(x0+x1)/2,z=(z0+z1)/2;
-    s.box(x,.055,z,w,.11,d,'#afa28f');
-    s.flat(x,.12,z,w,d,'#f2ede5','sidewalk',6.6);
+    s.box(x,.056,z,w,.112,d,'#d7cdb5','sidewalk',4.8,.48);
+    s.flat(x,.12,z,w,d,'#f2ede5','sidewalk',4.8);
     s.flat(x,.122,z,w-6.2,d-6.2,'#ede3d2','earth',5.8);
     for(const side of [-1,1]){
-      s.flat(x+side*(w/2-.13),.125,z,.26,d,'#d2c7af');
-      s.flat(x,.125,z+side*(d/2-.13),w,.26,'#d2c7af');
+      s.flat(x+side*(w/2-.13),.125,z,.26,d,'#f9efdf','sidewalk',2.4);
+      s.flat(x,.125,z+side*(d/2-.13),w,.26,'#f9efdf','sidewalk',2.4);
+      s.flat(x+side*(w/2-.26),.127,z,.018,d,'#776657');
+      s.flat(x,.127,z+side*(d/2-.26),w,.018,'#776657');
       for(const row of [-1,1]){
-        s.flat(x+side*(w/2-.13),.13,z+row*(d/2-2.2),.24,4.1,'#a84437');
-        s.flat(x+side*(w/2-2.2),.13,z+row*(d/2-.13),4.1,.24,'#a84437');
+        s.flat(x+side*(w/2-.13),.13,z+row*(d/2-2.2),.24,4.1,'#ae4939','paint',2.25);
+        s.flat(x+side*(w/2-2.2),.13,z+row*(d/2-.13),4.1,.24,'#ae4939','paint',2.25);
       }
     }
   }
   // Longitudinal lanes, gutters, reflectors and turning stripes. Crosswalks
   // are set back from the kerb so walkers can see the parallel street.
-  const paint='#d0c8b3',amber='#d6a64c',edge='#867e74';
+  const paint='#cec7b6',amber='#e0b046',edge='#a9a197';
   for(let mode=0;mode<2;mode++)for(const road of (mode?[-32,32]:[-32,0,32])){
     const half=road===0?5.5:6;
     s.set(mode?0:road,mode?road:0,mode?Math.PI/2:0);
     for(const [a,b] of (mode?plotsX:plotsZ)){
       const range=b-a,mid=(b+a)/2;
       for(const side of [-1,1]){
-        s.flat(side*(half-.19),.004,mid,.36,range,edge,'sidewalk',4.8);
+        s.flat(side*(half-.19),.004,mid,.36,range,edge,'sidewalk',3.2);
         s.flat(side*(half-.4),.007,mid,.048,range,'#2d2928');
+        for(const lane of [.91,2.52]){
+          const dx=side*lane,depth=range+.3;
+          s.quad('wear',[dx-.33,.003,mid+depth/2],[dx+.33,.003,mid+depth/2],
+            [dx+.33,.003,mid-depth/2],[dx-.33,.003,mid-depth/2],'#ffffff',1,range/4);
+        }
         s.flat(side*.105,.007,mid,.073,range-2.9,amber,'paint',3.3);
         for(let v=a+3;v<b-2;v+=5){
           s.flat(side*3.13,.007,v,.077,1.9,paint,'paint',3.3);

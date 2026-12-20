@@ -14,7 +14,10 @@ function texture(width, height, paint) {
   paint(g, generator(939477));
   const map = new T.CanvasTexture(page);
   map.colorSpace = T.SRGBColorSpace;
-  map.anisotropy = 4;
+  map.magFilter = T.LinearFilter;
+  map.generateMipmaps = true;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.anisotropy = 8;
   return map;
 }
 function stroke(g, color, width, ...pts) {
@@ -148,13 +151,14 @@ function palmTop(date) {
       const w=(.052-.023*v),dx=w*Math.cos(theta);
       return [s*r+c*dx,h+Math.sin(theta)*w,c*r-s*dx,tint(dry?'#7b5838':'#827945',.75+v*.45)];
     });
-    blade.grid(2,date?5:3,(u,v)=>{
+    blade.grid(2,date?6:4,(u,v)=>{
       const t=stem+v*(1-stem),[r,h]=axis(t),side=u*2-1;
       const offset=side*spread;
       const dx=offset*Math.cos(roll)+lean*v*v;
       const y=h+offset*Math.sin(roll)-Math.abs(side)*(.17+.18*v);
       const tip=r+side*lean*v*.7;
-      return [s*tip+c*dx,y,c*tip-s*dx,color.clone().multiplyScalar(.69+v*.53)];
+      const light=.63+v*.64+.09*(1-Math.abs(side));
+      return [s*tip+c*dx,y,c*tip-s*dx,color.clone().multiplyScalar(light)];
     });
   }
   heart.grid(10,4,(u,t)=>{
@@ -264,27 +268,36 @@ function shadowMap(){
   });
 }
 
-function fallback(scene,palms,plants) {
-  const wood = new T.MeshLambertMaterial({color:'#785c42'});
-  const gray = new T.MeshLambertMaterial({color:'#516533',side:T.DoubleSide});
-  const gold = new T.MeshLambertMaterial({color:'#858a46',side:T.DoubleSide});
-  const pole = new T.CylinderGeometry(.17,.28,1,6);
-  const leaves=[new Batch(),new Batch()];
-  for(let i=0;i<18;i++){
-    const a=i*2.4,s=Math.sin(a),c=Math.cos(a),h=1.6-i*.12;
-    leaves[i%2].grid(1,2,(u,v)=>{
-      const dx=(u-.5)*(v===.5?1.25:.055),r=v*(1.8+i%4*.27);
-      return [r*s+c*dx,h*v-v*v*.82,r*c-s*dx,tint('#ffffff')];
+function fallback(scene,palms,plants,trees) {
+  const wood=new T.MeshLambertMaterial({map:barkPattern()});wood.map.repeat.y=3;
+  const green=new T.MeshLambertMaterial({map:featherMask(),vertexColors:true,side:T.DoubleSide,alphaTest:.32});
+  const gray=new T.MeshLambertMaterial({color:'#516533',side:T.DoubleSide});
+  const gold=new T.MeshLambertMaterial({color:'#858a46',side:T.DoubleSide});
+  const pole=new T.CylinderGeometry(.17,.28,1,6);
+  // A single mesh for each canopy. The same feather silhouette and bark are
+  // shared with WebGL, but each bent leaf only needs four triangles.
+  const leaves=new Batch();
+  for(let i=0;i<21;i++){
+    const a=i*2.4,s=Math.sin(a),c=Math.cos(a),h=2.36-i*.145;
+    const shade=['#7b9641','#758938','#799747','#526725','#869d46'][i%5];
+    leaves.grid(1,2,(u,v)=>{
+      const dx=(u-.5)*(.17+Math.sqrt(v)),r=v*(1.58+i%4*.31);
+      return [r*s+c*dx,h*v-v*v*.87+dx*Math.sin(i)*.56,r*c-s*dx,tint(shade,.68+v*.91)];
     });
   }
-  const geo=leaves.map(b=>b.finish()),bush=new T.IcosahedronGeometry(.63,0);
+  const geo=leaves.finish(),bush=new T.IcosahedronGeometry(.63,0);
   for(const [x,z,h,base=0,species] of palms){
     const stalk=new T.Mesh(pole,wood);stalk.position.set(x,base+h/2,z);stalk.scale.y=h;scene.add(stalk);
-    for(let i=0;i<2;i++){
-      const crown=new T.Mesh(geo[i],i?gray:gold);crown.position.set(x,base+h,z);crown.rotation.y=x+z;
-      const w=species===1?1.24:1+Math.sin(z)*.13;
-      crown.scale.set(w,.93+Math.sin(x)*.21,w);scene.add(crown);
-    }
+    const crown=new T.Mesh(geo,green);crown.position.set(x,base+h,z);crown.rotation.y=x+z;
+    const w=species===1?1.24:1+Math.sin(z)*.13;
+    crown.scale.set(w,.93+Math.sin(x)*.21,w);scene.add(crown);
+  }
+  const foliage=new T.MeshLambertMaterial({map:shrubMask(false),side:T.DoubleSide,alphaTest:.32});
+  const crownGeo=shrub();
+  for(const [x,z,h,base] of trees){
+    const stalk=new T.Mesh(pole,wood);stalk.position.set(x,base+h*.275,z);stalk.scale.set(.73,h*.55,.73);scene.add(stalk);
+    const crown=new T.Mesh(crownGeo,foliage);crown.position.set(x,base+h*.28,z);
+    crown.scale.set(h*.85,h*.66,h*.85);crown.rotation.y=z;scene.add(crown);
   }
   for(const [x,z,h,base=0] of plants){
     const shrub=new T.Mesh(bush,x%2?gray:gold);shrub.scale.set(h,h*.79,h);shrub.position.set(x,base+h*.4,z);scene.add(shrub);
@@ -292,11 +305,11 @@ function fallback(scene,palms,plants) {
 }
 
 export function addLandscape(scene,{palms=[],plants=[],trees=[],software=false}={}) {
-  if(software){fallback(scene,palms,plants);return}
+  if(software){fallback(scene,palms,plants,trees);return}
   const rand=generator(7732413), placed=new T.Object3D();
   const mat=(map,alpha=false)=>new T.MeshLambertMaterial({
     side:T.DoubleSide, vertexColors:true, map:map||null,
-    alphaTest:alpha?.27:0, alphaToCoverage:alpha, emissive:alpha?'#1a1b0e':'#070605'
+    alphaTest:alpha?.33:0, alphaToCoverage:alpha, emissive:alpha?'#1a1b0e':'#070605'
   });
   const volume=mat(null), bark=mat(barkPattern());
   function batch(name,geometry,material,transforms,shadows=true){

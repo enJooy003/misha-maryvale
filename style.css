@@ -150,3 +150,24 @@ dialog h2{font:700 32px var(--font);text-transform:uppercase}
 @media(max-height:540px) and (min-width:941px) and (not (any-pointer:coarse)){
  .round{height:40px;width:auto}.actions{gap:0}
 }
+.quality-caption,.instructions summary{font-weight:700;font-size:15px}
+#quality-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:9px 0}
+#quality-picker button{min-height:44px;background:#ffffff0b;border:1px solid #ffffff27;border-radius:4px;padding:4px;font-size:clamp(12px,3.8vw,15px);font-weight:600}
+#quality-picker [aria-pressed=true]{color:var(--ink);background:var(--sun);border-color:var(--sun)}
+#resolution{font:13px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#c3cfda}
+.instructions{border-block:1px solid #ffffff26;margin-top:16px}
+.instructions summary{cursor:pointer;line-height:46px;color:var(--sun)}
+.instructions .help-grid{margin:0 0 16px}
+@media(max-width:480px),(max-height:520px){
+  dialog{padding:16px}
+  dialog h2{font-size:23px;margin:6px 0 12px}
+  #modal-actions{margin-top:12px;gap:7px}
+  #modal-actions button{padding:10px;font-size:14px}
+}
+@media(max-height:520px) and (orientation:landscape){
+  dialog{max-height:95dvh}
+  dialog:has(#quality-picker) h2,dialog:has(#quality-picker) .quality-caption{display:none}
+  .instructions{margin-top:6px}
+  .instructions summary{line-height:35px}
+  #modal-content:has(#quality-picker) p{margin:6px 0;font-size:12px}
+}

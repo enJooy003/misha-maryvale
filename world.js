@@ -1,9 +1,9 @@
 import * as T from './vendor/three.js';
-import {dog} from './character.js?v=0.3.0';
-import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.3.0';
-import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.3.0';
-import {addLandscape} from './landscape.js?v=0.3.0';
-import {car} from './vehicles.js?v=0.3.0';
+import {dog} from './character.js?v=0.3.1';
+import {cityMaterials,signArt,printMaterial} from './materials.js?v=0.3.1';
+import {Streets,avenues,groundHeight,welcome,storefront} from './streets.js?v=0.3.1';
+import {addLandscape} from './landscape.js?v=0.3.1';
+import {car,headlightFill} from './vehicles.js?v=0.3.1';
 export {T,dog};
 const mats=new Map();
 const mat=color=>{if(!mats.has(color))mats.set(color,new T.MeshStandardMaterial({color,roughness:.82}));return mats.get(color)};
@@ -163,7 +163,7 @@ export function makeWorld(scene,{software=false}={}){
     const g=car(colors[(i+2)%colors.length],style,software);g.position.set(x,0,z);g.rotation.y=x<0?Math.PI:0;scene.add(g);boxes.push({x,z,w:1.9,d:4.15});
   });
   for(const [x,z,style,speed,direction,id] of [[-1.72,-44,0,4.5,1,1],[1.68,15,1,6.3,-1,5],[1.73,-25,0,4,-1,6],[-34,-42,2,6.3,1,8],[30,-31,1,4,1,2],[34,42,0,5.4,-1,3],[-30,65,0,4.9,-1,4]]){
-    const g=car(colors[id],style,software);g.position.set(x,0,z);g.rotation.y=direction===1?Math.PI:0;scene.add(g);traffic.push({mesh:g,speed,direction});
+    const g=car(colors[id],style,software,true);g.position.set(x,0,z);g.rotation.y=direction===1?Math.PI:0;scene.add(g);traffic.push({mesh:g,speed,direction});
   }
   const home=shelter(scene,boxes),pickups=collectables(scene,software),buddy=dog('#c3a278',false);
   buddy.position.set(39,groundHeight(39,18),18);buddy.rotation.y=.6;scene.add(buddy);
@@ -173,6 +173,7 @@ export function makeWorld(scene,{software=false}={}){
   ring.rotation.x=Math.PI/2;scene.add(marker);
   const raceGate=new T.Group();mesh(raceGate,new T.TorusGeometry(2.5,.099,8,48,Math.PI),0,.2,0,new T.MeshBasicMaterial({color:'#72f2d5'}));scene.add(raceGate);raceGate.visible=false;
   const barkRing=mesh(scene,new T.RingGeometry(.9,1,48),0,.25,0,new T.MeshBasicMaterial({color:'#fff0b3',transparent:true,opacity:0,side:T.DoubleSide}));barkRing.rotation.x=-Math.PI/2;
-  return {boxes,traffic,pickups,home,buddy,buddyLabel,marker,raceGate,barkRing,sun,groundHeight,setTime:surfaces.setTime};
+  return {boxes,traffic,pickups,home,buddy,buddyLabel,marker,raceGate,barkRing,sun,groundHeight,setTime(index){
+    surfaces.setTime(index);headlightFill.visible=index!==0;headlightFill.opacity=index===2?.94:.48;
+  }};
 }
-

@@ -20,6 +20,35 @@ function project(v,w,h) {
   v.x=w*(1+v.cx*v.q)*.5;
   v.y=h*(1-v.cy*v.q)*.5;
 }
+const budgets={high:1600000,balanced:1050000,light:630000};
+// Interpolate paired channels with 8-bit weights. Source bytes stay in canvas order.
+function mix(a,b,t) {
+  const rb=0x00ff00ff;
+  const lo=(((a&rb)*(256-t)+(b&rb)*t)>>>8)&rb;
+  const hi=(((a>>>8)&rb)*(256-t)+((b>>>8)&rb)*t)&0xff00ff00;
+  return lo|hi;
+}
+function bilinear(tex,u,v) {
+  const x=u*(tex.w-1),y=v*(tex.h-1),i=(y|0)*tex.w+(x|0);
+  const fx=(x-(x|0))*256|0,fy=(y-(y|0))*256|0;
+  const p=tex.rgba,j=i+tex.w;
+  return mix(mix(p[i],p[i+1],fx),mix(p[j],p[j+1],fx),fy);
+}
+// Smooth diagonal silhouettes and isolated highlights, retaining straight lines
+// and low-contrast surface detail. Work on the existing pixels, not a second render.
+function antialias(frame,w,h) {
+  for(let y=1;y<h-1;y++) {
+    for(let i=y*w+1,end=i+w-2;i<end;i++) {
+      const t=frame[i-w],b=frame[i+w],l=frame[i-1],r=frame[i+1],c=frame[i];
+      const dy=Math.abs((t&0xff00)-(b&0xff00)),dx=Math.abs((l&0xff00)-(r&0xff00));
+      if(dx<8192 || dy<8192)continue;
+      const center=c&0xff00;
+      const a=Math.abs((l&0xff00)-center)>Math.abs((r&0xff00)-center)?l:r;
+      const d=Math.abs((t&0xff00)-center)>Math.abs((b&0xff00)-center)?t:b;
+      frame[i]=mix(c,mix(a,d,128),68);
+    }
+  }
+}
 
 export class SoftwareRenderer {
   constructor(canvas) {
@@ -28,6 +57,7 @@ export class SoftwareRenderer {
     this.shadowMap={enabled:false};
     this.software=true;
     this.ratio=1;
+    this.quality='high';
     this.vp=new T.Matrix4();
     this.mvp=new T.Matrix4();
     this.normal=new T.Matrix3();
@@ -39,18 +69,28 @@ export class SoftwareRenderer {
     this.cut=[vertex(),vertex()];
     this.poly=[];
     this.floors=[];
+    this.decals=[];
+    this.staticMeshes=[];
+    this.moving=[];
+    this.cachedView=new T.Matrix4();
+    this.staticState=new WeakMap();
     this.translucent=[];
   }
-  setPixelRatio(p) { this.ratio=Math.min(1,p||1) }
+  setQuality(quality) {this.quality=budgets[quality]?quality:'high'}
+  setPixelRatio(p) { this.ratio=Math.max(.1,p||1) }
   setSize(width,height) {
     // Limit pixel work independently of the size of the game UI.
-    const budget=this.shadowMap.enabled ? 480000 : 260000;
+    const budget=budgets[this.quality];
     const s=Math.min(this.ratio,Math.sqrt(budget/(width*height)));
     const w=this.w=this.domElement.width=Math.max(1,Math.round(width*s));
     const h=this.h=this.domElement.height=Math.max(1,Math.round(height*s));
     this.image=this.ctx.createImageData(w,h);
+    this.frame=new Uint32Array(this.image.data.buffer);
     this.sky=new Uint32Array(w*h);
     this.depth=new Float32Array(w*h);
+    this.street=new Uint32Array(w*h);
+    this.streetDepth=new Float32Array(w*h);
+    this.cachedView.identity();
     this.skyKey='';
   }
 
@@ -75,12 +115,13 @@ export class SoftwareRenderer {
       if(mipmaps) {
         let src=image;
         // Prefilter distant roads, windows and lettering to avoid shimmer.
-        while(src.width>=64 && src.height>=64) {
+        while(src.width>=32 && src.height>=32) {
           const c=document.createElement('canvas');
           const w=c.width=src.width>>1,h=c.height=src.height>>1;
           const ctx=c.getContext('2d');
           ctx.drawImage(src,0,0,w,h);
-          result.levels.push({w,h,data:ctx.getImageData(0,0,w,h).data});
+          const data=ctx.getImageData(0,0,w,h).data;
+          result.levels.push({w,h,data,rgba:new Uint32Array(data.buffer)});
           src=c;
         }
       }
@@ -122,14 +163,14 @@ export class SoftwareRenderer {
               const du=(prev[j+2]+(next[j+2]-prev[j+2])*t-u)/step;
               const dv=(prev[j+3]+(next[j+3]-prev[j+3])*t-v)/step;
               for(let i=y*w+x,end=i+Math.min(step,w-x);i<end;i++,u+=du,v+=dv)
-                sky[i]=map.rgba[Math.round(v)*map.w+Math.round(u)];
+                sky[i]=bilinear(map,u/(map.w-1),v/(map.h-1));
             }
           }
           const swap=prev;prev=next;next=swap;
         }
       }
     }
-    new Uint32Array(this.image.data.buffer).set(sky);
+    this.frame.set(sky);
   }
 
   render(scene,camera) {
@@ -140,27 +181,59 @@ export class SoftwareRenderer {
     this.eye=camera.matrixWorld.elements;
     this.time=scene.userData.timeOfDay??1;
     this.fog=atmospheres[this.time].fog;
-    this.background(camera,scene.userData.horizonImage);
-    this.depth.fill(0);
-    this.floors.length=this.translucent.length=0;
+    // Keep an opaque street layer when the camera is stationary. Cars, dogs,
+    // pick-ups and translucent shadows still run the depth test every frame.
+    const sky=scene.userData.horizonImage;
+    const moving=!this.cachedView.equals(this.vp);
+    let changed=moving||this.cachedTime!==this.time||this.cachedSky!==sky;
+    this.floors.length=this.translucent.length=this.moving.length=this.decals.length=0;
+    let count=0;
     scene.traverseVisible(mesh=>{
       if(!mesh.isMesh) return;
       if(mesh.userData.webglOnly) {
         const fur=mesh.userData.softwareFur;
         if(fur===undefined) return;
         // The finest hair is subpixel except in close portraits.
-        if(!fur && (!this.shadowMap.enabled ||
+        if(!fur && (this.quality==='light' ||
            camera.position.distanceToSquared(this.center.setFromMatrixPosition(mesh.matrixWorld))>4.5)) return;
       }
       const mat=mesh.material;
       if(!mat?.color || !mat.visible || mat.opacity<.01 || !this.frustum.intersectsObject(mesh)) return;
-      if(mat.transparent) this.translucent.push(mesh);
-      else if(mesh.userData.floor) this.floors.push(mesh);
-      else this.draw(mesh);
+      if(mesh.parent===scene && (mesh.userData.floor||mesh.name.startsWith('Maryvale')||mesh.userData.sign
+                || mat.isMeshLambertMaterial)) {
+        const map=mat.map?.image;
+        let state=this.staticState.get(mesh);
+        if(!state) {
+          state={world:new T.Matrix4()};
+          this.staticState.set(mesh,state);
+        }
+        if(this.staticMeshes[count]!==mesh || state.image!==map || !state.world.equals(mesh.matrixWorld)) {
+          changed=true;
+          state.world.copy(mesh.matrixWorld);state.image=map;
+        }
+        this.staticMeshes[count++]=mesh;
+      } else if(mat.transparent) this.translucent.push(mesh);
+      else this.moving.push(mesh);
     });
-    // Let buildings, markings and vehicles occlude the road before sampling asphalt.
-    for(let i=this.floors.length-1;i>=0;i--) this.draw(this.floors[i]);
+    if(changed||this.staticMeshes.length!==count) {
+      this.staticMeshes.length=count;
+      this.background(camera,sky);
+      this.depth.fill(0);
+      for(const mesh of this.staticMeshes) {
+        if(mesh.material.transparent) this.decals.push(mesh);
+        else if(mesh.userData.floor) this.floors.push(mesh);
+        else this.draw(mesh);
+      }
+      for(let i=this.floors.length-1;i>=0;i--) this.draw(this.floors[i]);
+      for(const mesh of this.decals) this.draw(mesh);
+      this.street.set(this.frame);this.streetDepth.set(this.depth);
+      this.cachedView.copy(this.vp);this.cachedTime=this.time;this.cachedSky=sky;
+    } else {
+      this.frame.set(this.street);this.depth.set(this.streetDepth);
+    }
+    for(const mesh of this.moving) this.draw(mesh);
     for(const mesh of this.translucent) this.draw(mesh);
+    if(this.quality!=='light') antialias(this.frame,this.w,this.h);
     this.ctx.putImageData(this.image,0,0);
   }
 
@@ -177,6 +250,19 @@ export class SoftwareRenderer {
     this.write=mat.depthWrite;
     this.side=mat.side;
     this.additive=mat.blending===T.AdditiveBlending;
+    this.smooth=!!mesh.userData.sign;
+    this.cutout=mat.alphaTest;
+    this.flat=!!mesh.userData.floor&&this.write&&this.wrapS&&this.wrapT;
+    // A close ground texture is repeatedly magnified in the lower half of
+    // the frame. Precompute its filtered samples once, amortizing the cost
+    // across frames instead of doing four texture reads per road pixel.
+    if(this.flat&&tex&&!tex.close&&tex.w<=640) {
+      const c=document.createElement('canvas'),w=c.width=tex.w*2,h=c.height=tex.h*2;
+      const ctx=c.getContext('2d');
+      ctx.imageSmoothingEnabled=true;
+      ctx.drawImage(map.image,0,0,w,h);
+      tex.close={w,h,rgba:new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)};
+    }
     const color=!tex&&(map||!c)&&mat.userData.softwareColor ? this.tint.set(mat.userData.softwareColor) : mat.color;
     const rgba=c&&attrs.color.itemSize===4;
     const lit=n&&!mat.isMeshBasicMaterial;
@@ -211,7 +297,7 @@ export class SoftwareRenderer {
         } else if(time===2) {
           // Cool moonlight on streets and buildings, plus a warm bounce
           // close to the camera, keeping characters legible in the dark.
-          const bounce=.36*clamp((4-a.z)*.65);
+          const bounce=this.flat?0:.36*clamp((4-a.z)*.65);
           r*=.32+.08*sky+sun*.42+bounce;
           g*=.4+.12*sky+sun*.29+bounce*.76;
           b*=.7+.17*sky+sun*.17+bounce*.46;
@@ -275,6 +361,7 @@ export class SoftwareRenderer {
     const bx=(c.y-a.y)/area,by=(a.x-c.x)/area,cx=(a.y-b.y)/area,cy=(b.x-a.x)/area;
     const qx=bx*(b.q-a.q)+cx*(c.q-a.q),qy=by*(b.q-a.q)+cy*(c.q-a.q);
     const map=this.tex,pix=this.image.data,depth=this.depth,haze=this.fog;
+    const flat=map&&this.flat&&Math.abs(qx)<1e-10;
     // UV footprint in pixels falls with the cube of reciprocal depth. One
     // mip level per scanline is enough for the boulevard's horizontal planes.
     const footprint=map && map.levels.length>1 ? map.w*map.h*a.q*b.q*c.q*
@@ -298,8 +385,26 @@ export class SoftwareRenderer {
       let tex=map;
       if(footprint>0) {
         const midQ=q+qx*(hi-lo-1)*.5;
-        const level=Math.floor(.5*Math.log2(footprint/(midQ*midQ*midQ)));
+        const level=Math.floor(.5*Math.log2(footprint/(midQ*midQ*midQ))+.22);
         tex=map.levels[Math.max(0,Math.min(map.levels.length-1,level))];
+      }
+      if(flat) {
+        // A level camera has constant depth across each horizontal strip of
+        // asphalt. Share its perspective divide and fog across the whole run.
+        const d=1/q,fog=Math.max(0,Math.min(.91,(d-10)*.007)),gain=(1-fog)/255;
+        const rr=r*gain,gg=g*gain,bb=blue*gain,fr=haze[0]*fog,fg=haze[1]*fog,fb=haze[2]*fog;
+        const stepU=ux*d,stepV=vx*d;
+        const samples=tex.close||tex;
+        let s=(rowU+ux*dx)*d,t=(rowV+vx*dx)*d;
+        for(let i=y*w+lo,end=y*w+hi;i<end;i++,s+=stepU,t+=stepV) {
+          if(q<=depth[i])continue;
+          const u=s-Math.floor(s),v=t-Math.floor(t);
+          const rgb=samples.rgba[(u*samples.w|0)+(v*samples.h|0)*samples.w];
+          const k=i*4;
+          pix[k]=(rgb&255)*rr+fr;pix[k+1]=((rgb>>>8)&255)*gg+fg;pix[k+2]=((rgb>>>16)&255)*bb+fb;
+          depth[i]=q;
+        }
+        continue;
       }
       for(let i=y*w+lo,end=y*w+hi;i<end;i++,dx++,q+=qx) {
         if(q<=depth[i])continue;
@@ -308,10 +413,17 @@ export class SoftwareRenderer {
         if(tex) {
           const s=(rowU+ux*dx)*d,t=(rowV+vx*dx)*d;
           const tx=this.wrapS?s-Math.floor(s):clamp(s),ty=this.wrapT?t-Math.floor(t):clamp(t);
-          const j=4*((tx*(tex.w-1)+.5|0)+(ty*(tex.h-1)+.5|0)*tex.w);
-          alpha*=tex.data[j+3]/255;
-          if(alpha<=.005) continue;
-          red*=tex.data[j]/255;green*=tex.data[j+1]/255;bl*=tex.data[j+2]/255;
+          if(this.smooth) {
+            const rgb=bilinear(tex,tx,ty);
+            alpha*=(rgb>>>24)/255;
+            if(alpha<=.005 || alpha<this.cutout)continue;
+            red*=(rgb&255)/255;green*=((rgb>>>8)&255)/255;bl*=((rgb>>>16)&255)/255;
+          } else {
+            const j=4*((tx*(tex.w-1)+.5|0)+(ty*(tex.h-1)+.5|0)*tex.w);
+            alpha*=tex.data[j+3]/255;
+            if(alpha<=.005 || alpha<this.cutout) continue;
+            red*=tex.data[j]/255;green*=tex.data[j+1]/255;bl*=tex.data[j+2]/255;
+          }
         }
         if(d>10) {
           const fog=Math.min(.91,(d-10)*.007);

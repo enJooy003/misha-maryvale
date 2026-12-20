@@ -127,7 +127,7 @@ export function lightCity(scene,world,renderer,hero) {
   if(ambient){ambient.color.set('#cfdbff');ambient.groundColor.set('#c49a91');ambient.intensity=1.48}
   sun.color.set('#ffc082');sun.intensity=4.4;
   sun.shadow.mapSize.set(2048,2048);
-  Object.assign(sun.shadow.camera,{left:-19,right:19,top:19,bottom:-19,near:1,far:130});
+  Object.assign(sun.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:130});
   sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.00015;sun.shadow.normalBias=.012;
   scene.add(sun.target);
   const edge=new T.DirectionalLight('#ffbb78',1.25);
@@ -137,9 +137,14 @@ export function lightCity(scene,world,renderer,hero) {
   // A soft bounce on the coat keeps the ear tufts and paws readable in shadow.
   const coatLight=new T.PointLight('#ffdfaa',1.8,2.4,1.9);
   scene.add(coatLight);
+  const offset=new T.Vector3(),right=new T.Vector3(),up=new T.Vector3(),focus=new T.Vector3();
+  const texel=2*sun.shadow.camera.right/sun.shadow.mapSize.x;
   let preset;
   function change(index,high=true){
     preset=palettes[index];
+    offset.fromArray(preset.dir);
+    right.crossVectors(sun.up,offset).normalize();
+    up.crossVectors(offset,right).normalize();
     coatLight.intensity=[.84,1.1,1.74][index];
     coatLight.color.set(['#ffdfb1','#ffd7a1','#c4ceff'][index]);
     if(ambient){ambient.color.set(preset.sky);ambient.groundColor.set(preset.ground);ambient.intensity=preset.light}
@@ -152,9 +157,12 @@ export function lightCity(scene,world,renderer,hero) {
     moveSun(hero.position);
   }
   function moveSun(p) {
-    const [dx,dy,dz]=preset.dir;
-    const x=Math.floor(p.x),z=Math.floor(p.z);
-    sun.position.set(x+dx,dy,z+dz);sun.target.position.set(x,0,z);
+    // Quantize in shadow-map space to keep silhouettes from crawling as Misha walks.
+    focus.set(p.x,0,p.z);
+    const x=focus.dot(right),y=focus.dot(up);
+    focus.addScaledVector(right,Math.round(x/texel)*texel-x);
+    focus.addScaledVector(up,Math.round(y/texel)*texel-y);
+    sun.position.copy(focus).add(offset);sun.target.position.copy(focus);
   }
   function update(jump){
     const p=hero.position,b=buddy.position;
@@ -217,5 +225,3 @@ export function showDirection(el,point,camera,hero,yaw){
   const distance=Math.round(dist)+' м';
   if(el.lastElementChild.textContent!==distance)el.lastElementChild.textContent=distance;
 }
-
-
